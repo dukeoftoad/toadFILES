@@ -6,6 +6,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -27,12 +28,15 @@ import com.toadfiles.app.domain.ZipOpenAction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.io.IOException
+import com.toadfiles.app.domain.DateFormat
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
@@ -91,6 +95,16 @@ data class ToadSettings(
      *  animations, no splash) and skips recurring heavy work (video thumbnail
      *  decoding) — trades the polish for lower CPU, RAM and battery draw. */
     val performanceMode: Boolean = false,
+    /** v2.9: haptic tick on long-press select / destructive confirms. */
+    val hapticsEnabled: Boolean = true,
+    /** v2.9: date display style used by every list row (see [Format.DateFormat]). */
+    val dateFormat: DateFormat = DateFormat.LOCALE,
+    /** v2.9: fixed browse-grid column count; 0 = adaptive (the v2.8 behavior). */
+    val gridColumns: Int = 0,
+    /** v2.9: hand-drawn Toadmark ink borders on the brand surfaces. Three states:
+     *  null = follow the theme's own choice (Dark Forest's signature look),
+     *  true = draw on every theme, false = never (Performance mode still wins). */
+    val inkBorders: Boolean? = null,
     /** Default folder for archives (compression output AND extraction destination).
      *  Blank string = "same folder as the source" (v1.7.2 behavior). */
     val archiveFolder: String = "",
@@ -154,12 +168,23 @@ class SettingsRepository(
         val ABORT_CONFIRM = booleanPreferencesKey("abort_confirm")
         val OVERWRITE_CONFIRM = booleanPreferencesKey("overwrite_confirm")
         val PERFORMANCE_MODE = booleanPreferencesKey("performance_mode")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val DATE_FORMAT = stringPreferencesKey("date_format")
+        val GRID_COLUMNS = intPreferencesKey("grid_columns")
+        val INK_BORDERS = stringPreferencesKey("ink_borders")
         val ARCHIVE_FOLDER = stringPreferencesKey("archive_folder")
         val APP_ICON_DESIGN = stringPreferencesKey("app_icon_design")
         val APP_ICON_COLOR = stringPreferencesKey("app_icon_color")
     }
 
-    val settings: Flow<ToadSettings> = store.data.map { p ->
+    // DataStore throws IOException to collectors when the prefs file cannot be read
+    // (disk pressure, corruption). Uncaught, that crashed every collector (MainActivity's
+    // eager stateIn, Home/Browse's combine chains) on a transient read failure — the
+    // same honest-degrade convention list()/recent() use: fall back to defaults and let
+    // the next successful read re-emit.
+    val settings: Flow<ToadSettings> = store.data
+        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+        .map { p ->
         ToadSettings(
             themeMode = p[Keys.THEME]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM,
@@ -204,6 +229,11 @@ class SettingsRepository(
             abortConfirm = p[Keys.ABORT_CONFIRM] ?: true,
             overwriteConfirm = p[Keys.OVERWRITE_CONFIRM] ?: true,
             performanceMode = p[Keys.PERFORMANCE_MODE] ?: false,
+            hapticsEnabled = p[Keys.HAPTICS_ENABLED] ?: true,
+            dateFormat = p[Keys.DATE_FORMAT]?.let { runCatching { DateFormat.valueOf(it) }.getOrNull() }
+                ?: DateFormat.LOCALE,
+            gridColumns = p[Keys.GRID_COLUMNS]?.coerceIn(0, 6) ?: 0,
+            inkBorders = p[Keys.INK_BORDERS]?.let { runCatching { it.toBooleanStrict() }.getOrNull() },
             archiveFolder = p[Keys.ARCHIVE_FOLDER] ?: "",
             appIconDesign = p[Keys.APP_ICON_DESIGN]?.let { runCatching { AppIconDesign.valueOf(it) }.getOrNull() }
                 ?: AppIconDesign.TOAD,
@@ -237,6 +267,14 @@ class SettingsRepository(
     suspend fun setAbortConfirm(enabled: Boolean) = store.edit { it[Keys.ABORT_CONFIRM] = enabled }
     suspend fun setOverwriteConfirm(enabled: Boolean) = store.edit { it[Keys.OVERWRITE_CONFIRM] = enabled }
     suspend fun setPerformanceMode(enabled: Boolean) = store.edit { it[Keys.PERFORMANCE_MODE] = enabled }
+    suspend fun setHapticsEnabled(enabled: Boolean) = store.edit { it[Keys.HAPTICS_ENABLED] = enabled }
+    suspend fun setDateFormat(format: DateFormat) = store.edit { it[Keys.DATE_FORMAT] = format.name }
+    suspend fun setGridColumns(columns: Int) = store.edit { it[Keys.GRID_COLUMNS] = columns.coerceIn(0, 6) }
+    /** null clears the override (follow the theme); otherwise force on/off. */
+    suspend fun setInkBorders(enabled: Boolean?) = store.edit {
+        if (enabled == null) it.remove(Keys.INK_BORDERS)
+        else it[Keys.INK_BORDERS] = enabled.toString()
+    }
     suspend fun setArchiveFolder(path: String) = store.edit { it[Keys.ARCHIVE_FOLDER] = path.trim() }
     suspend fun setAppIconDesign(design: AppIconDesign) = store.edit { it[Keys.APP_ICON_DESIGN] = design.name }
     suspend fun setAppIconColor(color: AppIconColor) = store.edit { it[Keys.APP_ICON_COLOR] = color.name }

@@ -22,12 +22,17 @@ object Checksums {
      * SHA-256 of [file]'s contents as lowercase hex. Throws what the filesystem
      * throws (the properties sheet treats any failure as "—" via runCatching).
      * Unreadable/ vanished mid-read surfaces as an exception, never a wrong digest.
+     *
+     * [checkCancelled] is polled per chunk so a dismissed sheet stops the read
+     * promptly instead of hashing a multi-GB file in the background; it should
+     * throw (the caller passes a coroutine `ensureActive()`).
      */
-    fun sha256(file: File): String {
+    fun sha256(file: File, checkCancelled: (() -> Unit)? = null): String {
         val md = MessageDigest.getInstance("SHA-256")
         FileInputStream(file).use { input ->
             val buf = ByteArray(CHUNK)
             while (true) {
+                checkCancelled?.invoke()
                 val n = input.read(buf)
                 if (n == -1) break
                 md.update(buf, 0, n)

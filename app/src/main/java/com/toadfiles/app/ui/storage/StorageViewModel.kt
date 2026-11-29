@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 data class DirUsage(val dir: File, val sizeBytes: Long)
 
@@ -51,6 +52,15 @@ class StorageViewModel(
     /** Monotonically increasing request id; only the newest refresh may apply its result. */
     private var refreshSeq = 0L
 
+    /**
+     * Scan generation, mirroring StorageAnalyzerViewModel's guard: a scan that is
+     * superseded (cancel → re-analyze) can still be mid-`sizeOf` walk minutes later —
+     * without a generation check its unguarded `_state.update`s would inject the OLD
+     * volume's folders into the NEW scan's fresh list, and its `finally` would hide
+     * the replacement's progress card while it still runs.
+     */
+    private val analyzeGeneration = AtomicInteger(0)
+
     init {
         refresh()
     }
@@ -83,6 +93,9 @@ class StorageViewModel(
     }
 
     fun cancelAnalyze() {
+        // Bump BEFORE cancelling: the dying scan's finally must never clobber the
+        // state the next scan (or this cancel) just published.
+        analyzeGeneration.incrementAndGet()
         analyzeJob?.cancel()
         _state.update { it.copy(analyzing = false) }
     }
@@ -95,11 +108,14 @@ class StorageViewModel(
         _state.update {
             it.copy(analyzing = true, analyzedBytes = 0L, usages = emptyList(), analyzedRoot = root)
         }
+        val generation = analyzeGeneration.incrementAndGet()
         analyzeJob = viewModelScope.launch(ioDispatcher) {
             val dirs = root.listFiles { f -> f.isDirectory && !f.name.startsWith(".") }
             if (dirs == null) {
                 // Unreadable root (vanished / permissions): nothing to analyze.
-                _state.update { it.copy(analyzing = false, analyzedRoot = null) }
+                if (analyzeGeneration.get() == generation) {
+                    _state.update { it.copy(analyzing = false, analyzedRoot = null) }
+                }
                 return@launch
             }
             val result = mutableListOf<DirUsage>()
@@ -110,6 +126,7 @@ class StorageViewModel(
                     val size = FileOps.sizeOf(dir)
                     progress += size
                     result += DirUsage(dir, size)
+                    if (analyzeGeneration.get() != generation) return@launch // superseded
                     _state.update {
                         it.copy(
                             analyzedBytes = progress,
@@ -118,7 +135,10 @@ class StorageViewModel(
                     }
                 }
             } finally {
-                _state.update { it.copy(analyzing = false) }
+                // A superseded scan must not hide its replacement's progress card.
+                if (analyzeGeneration.get() == generation) {
+                    _state.update { it.copy(analyzing = false) }
+                }
             }
         }
     }

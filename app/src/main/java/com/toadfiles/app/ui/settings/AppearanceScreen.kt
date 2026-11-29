@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
@@ -312,6 +313,30 @@ fun AppearanceScreen(
                     )
                 }
             }
+            // ---- v2.9: Toadmark ink borders ----
+            // Tri-state: Follow theme (Dark Forest keeps its signature look) / On /
+            // Off. Performance mode still strips the decoration either way (Theme.kt).
+            Spacer(Modifier.height(32.dp))
+            Text("Ink borders", style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp))
+            Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    ChoiceRow(
+                        title = "Hand-drawn borders",
+                        subtitle = "The sketchbook stroke on the Home and About brand surfaces",
+                        choices = listOf(null, true, false),
+                        selected = settings.inkBorders,
+                        label = {
+                            when (it) {
+                                null -> "Follow theme"
+                                true -> "On"
+                                false -> "Off"
+                            }
+                        },
+                        onSelect = { vm.setInkBorders(it) },
+                    )
+                }
+            }
             // ---- App icon ----
             // Full edition only: lite ships exactly one launcher alias (the lite
             // manifest removes the other 42 at merge time and adds LauncherLite), so
@@ -557,8 +582,12 @@ private fun AccentSwatch(
     onClick: () -> Unit,
 ) {
     val color = AccentPalettes.swatch(accent)
+    // 48dp minimum touch target wrapping the 40dp visual: under-half-size swatch
+    // rows were hard to hit (and mis-hit into a neighboring accent).
     Column(
-        modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+        modifier = Modifier
+            .size(48.dp)
+            .clickable(enabled = enabled, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Surface(
@@ -659,8 +688,9 @@ private fun <T> ChoiceRow(
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
         )
+        // Dropdown affordance, not a navigation chevron (matches SettingsScreen).
         Icon(
-            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            Icons.Outlined.ExpandMore,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -715,7 +745,9 @@ private fun IconColorSwatch(
     onClick: () -> Unit,
 ) {
     Column(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier
+            .size(48.dp)
+            .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Surface(

@@ -137,6 +137,12 @@ fun RecentScreen(
         }
     }
 
+    // Media data can change while the user is in another tab (new screenshots, files
+    // deleted in Browse) — refresh every time this screen re-enters composition, the
+    // same rule HomeScreen applies. The ViewModel is retained across tab switches, so
+    // without this the entry list is whatever MediaStore said when the tab first opened.
+    LaunchedEffect(Unit) { vm.refresh() }
+
     // Undo for deletes, exactly like Browse/Categories: trashed items go straight back.
     // The offer is consumed the moment it is shown (D2) so navigating away mid-window
     // can never resurrect an ancient undo later; keyed on the offer sequence so

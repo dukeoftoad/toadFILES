@@ -213,8 +213,13 @@ class BrowseViewModel(
         // for folders the user actually browses: the app's own trash dir at a volume
         // root never qualifies, while a user folder with the same name deeper in the
         // tree does (D11). In-memory only — the repository batches the disk write.
-        if (dir.isDirectory && !isOwnTrashDir(dir)) {
-            viewModelScope.launch { settingsRepo.recordFolderUse(dir.absolutePath) }
+        // The whole check runs on IO: openDir fires from tap handlers, and both the
+        // isDirectory stat and isOwnTrashDir's roots() lookup (a StatFs per volume)
+        // used to land on the main thread before the tap reacted.
+        viewModelScope.launch(ioDispatcher) {
+            if (dir.isDirectory && !isOwnTrashDir(dir)) {
+                settingsRepo.recordFolderUse(dir.absolutePath)
+            }
         }
         load(dir)
     }

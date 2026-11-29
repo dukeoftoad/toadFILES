@@ -27,6 +27,11 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.GridView
+import com.toadfiles.app.domain.DateFormat
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.ManageSearch
@@ -184,6 +189,32 @@ fun SettingsScreen(
 
             SectionHeader("General")
             SettingsCard {
+                SwitchRow(
+                    icon = Icons.Outlined.Vibration,
+                    title = "Haptic feedback",
+                    subtitle = "Vibrate when long-press starts selection",
+                    checked = settings.hapticsEnabled,
+                    onChange = { vm.setHapticsEnabled(it) },
+                )
+                RowDivider()
+                ChoiceRow(
+                    icon = Icons.Outlined.Event,
+                    title = "Date style",
+                    choices = DateFormat.entries,
+                    selected = settings.dateFormat,
+                    label = { it.label },
+                    onSelect = { vm.setDateFormat(it) },
+                )
+                RowDivider()
+                ChoiceRow(
+                    icon = Icons.Outlined.GridView,
+                    title = "Grid columns",
+                    choices = listOf(0, 2, 3, 4, 5),
+                    selected = settings.gridColumns,
+                    label = { if (it == 0) "Adaptive" else "$it columns" },
+                    onSelect = { vm.setGridColumns(it) },
+                )
+                RowDivider()
                 ChoiceRow(
                     icon = Icons.Outlined.FolderZip,
                     title = "Open action (ZIP)",
@@ -194,7 +225,7 @@ fun SettingsScreen(
                 )
                 RowDivider()
                 ChoiceRow(
-                    icon = Icons.Outlined.Archive,
+                    icon = Icons.Outlined.FolderZip,
                     title = "Open action (7z)",
                     choices = SevenZipOpenAction.entries,
                     selected = settings.sevenZipOpenAction,
@@ -263,12 +294,17 @@ fun SettingsScreen(
                                         maxLines = 1,
                                     )
                                 }
-                                Text(
-                                    "Remove",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.clickable { vm.removeFavorite(path) },
-                                )
+                                // Destructive action on a full 48dp target (it was a
+                                // bare labelMedium Text - the smallest tap target on the
+                                // screen for one of the few destructive actions).
+                                IconButton(onClick = { vm.removeFavorite(path) }) {
+                                    Icon(
+                                        Icons.Outlined.Delete,
+                                        contentDescription = "Remove favorite $path",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -399,8 +435,10 @@ private fun <T> ChoiceRow(
                 color = MaterialTheme.colorScheme.primary,
             )
         }
+        // Dropdown affordance, not a navigation chevron: this row opens a menu
+        // (KeyboardArrowRight stays on the rows that actually navigate).
         Icon(
-            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            Icons.Outlined.ExpandMore,
             null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -437,7 +475,9 @@ private fun <T> ChoiceRow(
     }
 }
 
-/** Label + explanatory subtitle + switch. */
+/** Label + explanatory subtitle + switch. The WHOLE row toggles: the sibling
+ *  NavigationRow/ChoiceRow are fully tappable, so a switch-only row read as
+ *  clickable but answered taps with silence. */
 @Composable
 private fun SwitchRow(
     icon: ImageVector,
@@ -449,6 +489,7 @@ private fun SwitchRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .clickable { onChange(!checked) }
             .padding(top = 12.dp, bottom = 12.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -461,7 +502,7 @@ private fun SwitchRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

@@ -123,7 +123,28 @@ object VolumeSupport {
         val volumes = mutableListOf<File>()
         val pendingTemps = mutableListOf<File>()
         val published = mutableListOf<File>()
+        // Pre-existing same-named volumes (an older split of the same archive, or
+        // unrelated files that happen to match) are moved aside before anything is
+        // written and restored if the split fails — a failed run must not leave the
+        // old set half destroyed. On success the backups are deleted on purpose:
+        // the new set replaces them.
+        val displaced = mutableListOf<Pair<File, File>>() // backup to original name
         try {
+            for (index in 1L..count) {
+                val finalFile = File(parent, volumeName(archive.name, index))
+                if (finalFile.exists()) {
+                    // Only a plain FILE is replaced (an older split's volume). A
+                    // DIRECTORY at the final name is someone's data — the old code
+                    // deleted it and the test suite pinned that contract — so a
+                    // directory blocker fails the split BEFORE anything moves.
+                    if (finalFile.isDirectory) {
+                        throw IOException("could not replace ${finalFile.name}")
+                    }
+                    val backup = File(parent, ".${finalFile.name}.tf-old-${System.nanoTime()}")
+                    if (!finalFile.renameTo(backup)) throw IOException("could not back up ${finalFile.name}")
+                    displaced += backup to finalFile
+                }
+            }
             FileInputStream(archive).use { input ->
                 val buf = ByteArray(BUFFER_SIZE)
                 for (index in 1L..count) {
@@ -148,9 +169,6 @@ object VolumeSupport {
                             remaining -= n
                         }
                     }
-                    if (finalFile.exists() && !finalFile.delete()) {
-                        throw IOException("could not replace ${finalFile.name}")
-                    }
                     if (!tmp.renameTo(finalFile)) throw IOException("could not create ${finalFile.name}")
                     pendingTemps -= tmp
                     published += finalFile
@@ -158,11 +176,14 @@ object VolumeSupport {
                 }
             }
             if (!archive.delete()) throw IOException("could not remove ${archive.name} after splitting")
+            displaced.forEach { (backup, _) -> runCatching { backup.delete() } }
             volumes
         } catch (t: Throwable) {
             // Never lose data: the original is intact, so junk temps and partial
-            // volumes (published or not) all go away.
+            // volumes (published or not) all go away, and any pre-existing volumes
+            // the run displaced come back exactly where they were.
             (pendingTemps + published).forEach { partial -> runCatching { partial.delete() } }
+            displaced.forEach { (backup, orig) -> runCatching { backup.renameTo(orig) } }
             throw t
         }
     }

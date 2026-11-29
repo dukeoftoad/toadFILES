@@ -3,6 +3,7 @@ package com.toadfiles.app.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.toadfiles.app.AppContainer
+import com.toadfiles.app.domain.DateFormat
 import com.toadfiles.app.data.ToadSettings
 import com.toadfiles.app.domain.AccentColor
 import com.toadfiles.app.domain.AppIconColor
@@ -70,6 +71,14 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settingsRepo.setOverwriteConfirm(enabled) }
     fun setPerformanceMode(enabled: Boolean) =
         viewModelScope.launch { container.settingsRepo.setPerformanceMode(enabled) }
+    fun setHapticsEnabled(enabled: Boolean) =
+        viewModelScope.launch { container.settingsRepo.setHapticsEnabled(enabled) }
+    fun setDateFormat(format: DateFormat) =
+        viewModelScope.launch { container.settingsRepo.setDateFormat(format) }
+    fun setGridColumns(columns: Int) =
+        viewModelScope.launch { container.settingsRepo.setGridColumns(columns) }
+    fun setInkBorders(enabled: Boolean?) =
+        viewModelScope.launch { container.settingsRepo.setInkBorders(enabled) }
     fun setArchiveFolder(path: String) =
         viewModelScope.launch { container.settingsRepo.setArchiveFolder(path) }
 

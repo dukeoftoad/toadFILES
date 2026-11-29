@@ -513,7 +513,13 @@ object SevenZipSupport {
         } catch (_: Exception) {
             file.absolutePath
         }
-        if (!visited.add(canonical)) return // link cycle / already added: never recurse twice
+        if (!visited.add(canonical)) {
+            // Link cycle / already added: never recurse twice. Same progress rule as
+            // ZipSupport.addToZip: a followable file-shaped duplicate was counted by
+            // the pre-walk, so tick — folder/dangling duplicates were not.
+            if (!file.isDirectory && ZipSupport.unfollowableLinkReason(file) == null) onFileDone()
+            return
+        }
         val reason = ZipSupport.unfollowableLinkReason(file)
         if (reason != null) {
             skipped += "$entryName: not added: $reason (links are not followed)"
