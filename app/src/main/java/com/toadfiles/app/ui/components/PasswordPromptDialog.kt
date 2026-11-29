@@ -12,7 +12,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -48,8 +48,11 @@ fun PasswordPromptDialog(
     onRetry: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var value by remember { mutableStateOf("") }
-    var visible by remember { mutableStateOf(false) }
+    // rememberSaveable: the dialog survives rotation (VM-state-driven), so a plain
+    // remember wiping the password mid-entry on every configuration change was
+    // both a UX bug and an annoyance.
+    var value by rememberSaveable { mutableStateOf("") }
+    var visible by rememberSaveable { mutableStateOf(false) }
     AlertDialog(
         modifier = Modifier.testTag("dialog_password"),
         onDismissRequest = onCancel,

@@ -43,9 +43,26 @@ object Format {
 
     fun dateTime(epochMillis: Long): String {
         if (epochMillis <= 0) return "—"
-        val fmt = SimpleDateFormat.getDateTimeInstance(
-            SimpleDateFormat.DEFAULT, SimpleDateFormat.SHORT, Locale.getDefault()
-        )
+        val fmt = when (dateFormat) {
+            DateFormat.LOCALE -> SimpleDateFormat.getDateTimeInstance(
+                SimpleDateFormat.DEFAULT, SimpleDateFormat.SHORT, Locale.getDefault()
+            )
+            DateFormat.ISO -> SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT)
+            DateFormat.READABLE -> SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault())
+        }
         return fmt.format(Date(epochMillis))
     }
+
+    /** v2.9 customization: the date style every list shows. Process-wide because the
+     *  call sites (row subtitles, properties, trash rows) are deep in pure-JVM code —
+     *  MainActivity keeps this in step with the DataStore setting. */
+    @Volatile
+    var dateFormat: DateFormat = DateFormat.LOCALE
+}
+
+/** v2.9: user-selectable date display style (Settings → General). */
+enum class DateFormat(val label: String) {
+    LOCALE("Follow system"),
+    ISO("2026-11-29 14:32"),
+    READABLE("29 Nov 2026, 14:32"),
 }

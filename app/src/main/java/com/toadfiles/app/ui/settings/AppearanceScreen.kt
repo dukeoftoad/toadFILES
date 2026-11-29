@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
@@ -557,8 +558,12 @@ private fun AccentSwatch(
     onClick: () -> Unit,
 ) {
     val color = AccentPalettes.swatch(accent)
+    // 48dp minimum touch target wrapping the 40dp visual: under-half-size swatch
+    // rows were hard to hit (and mis-hit into a neighboring accent).
     Column(
-        modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+        modifier = Modifier
+            .size(48.dp)
+            .clickable(enabled = enabled, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Surface(
@@ -659,8 +664,9 @@ private fun <T> ChoiceRow(
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
         )
+        // Dropdown affordance, not a navigation chevron (matches SettingsScreen).
         Icon(
-            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            Icons.Outlined.ExpandMore,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -715,7 +721,9 @@ private fun IconColorSwatch(
     onClick: () -> Unit,
 ) {
     Column(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier
+            .size(48.dp)
+            .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Surface(

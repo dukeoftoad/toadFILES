@@ -125,10 +125,12 @@ object FileOps {
             try {
                 currentCoroutineContext().ensureActive()
                 onProgress(OpProgress(index, sources.size, src.name))
-                if (!src.exists()) {
+                if (!src.exists() && !isSymlink(src)) {
                     // The source vanished (deleted elsewhere since it was cut/copied):
                     // that's a failure the user must see in Details, not a "skip" that
-                    // reads like their own conflict-skip choice.
+                    // reads like their own conflict-skip choice. A dangling symlink
+                    // falls through instead: copyRecursively reports it honestly as
+                    // "broken symbolic link", matching delete()'s convention.
                     fail++; failures += "${src.name}: source not found"; continue
                 }
                 val destName = if (File(targetDir, src.name).exists() && strategy == ConflictStrategy.RENAME) {
@@ -145,15 +147,20 @@ object FileOps {
                     if (error == null) ok++ else { fail++; failures += error }
                     continue
                 }
+                // Snapshot for the cancellation cleanup: only a destination that was
+                // absent when this copy started is ours to delete if the job is
+                // cancelled mid-stream. A file that races into dest between the
+                // conflict probes and the copy is not ours to remove.
+                val destAbsentAtStart = !dest.exists()
                 try {
                     copyRecursively(src, dest, cancelCheck) { name, e -> failures += "$name: ${e?.message ?: "error"}" }
                         .let { copied ->
                             if (copied) ok++ else { fail++ }
                         }
                 } catch (ce: kotlinx.coroutines.CancellationException) {
-                    // The destination path is always freshly created on this route (REPLACE
-                    // goes through swapReplace), so the half-written tree is ours to remove.
-                    deleteRecursively(dest)
+                    // The destination was freshly created on this route (REPLACE goes
+                    // through swapReplace), so the half-written tree is ours to remove.
+                    if (destAbsentAtStart) deleteRecursively(dest)
                     throw ce
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
@@ -186,10 +193,12 @@ object FileOps {
             try {
                 currentCoroutineContext().ensureActive()
                 onProgress(OpProgress(index, sources.size, src.name))
-                if (!src.exists()) {
+                if (!src.exists() && !isSymlink(src)) {
                     // Mirror copy(): a vanished source is a reported failure, not a skip.
                     fail++; failures += "${src.name}: source not found"; continue
                 }
+                // A dangling symlink still moves: rename(2) relocates the link itself,
+                // the same convention delete() and trash() already honor for payloads.
                 val destName = if (File(targetDir, src.name).exists() && strategy == ConflictStrategy.RENAME) {
                     PathSafety.uniqueName(targetDir, src.name)
                 } else src.name
@@ -307,7 +316,18 @@ object FileOps {
         val clean = newName.trim()
         if (clean.isEmpty() || clean.contains('/') || clean.contains('\\')) return@withContext null
         val dest = File(source.parentFile, clean)
-        if (dest.exists() || !source.renameTo(dest)) null else dest
+        if (dest.exists()) return@withContext null
+        try {
+            // No REPLACE_EXISTING: Files.move pre-checks the target and throws
+            // FileAlreadyExistsException when something appears between the probe
+            // above and the rename, where plain rename(2) would silently replace it.
+            Files.move(source.toPath(), dest.toPath())
+            dest
+        } catch (_: java.nio.file.FileAlreadyExistsException) {
+            null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     // ---------- internal helpers ----------
@@ -440,6 +460,16 @@ object FileOps {
     }
 
     private fun copyFileContents(src: File, dest: File, checkCancelled: () -> Unit): Boolean {
+        // A pre-existing (dangling) symlink at the destination would be followed by
+        // the output stream: the copy would land at the link's target, potentially
+        // far outside this directory, with the link left dangling in place. Unlink
+        // the link itself first — copy semantics on this route are "create/replace
+        // whatever sits at dest", the same behavior Files.move already has.
+        try {
+            if (Files.isSymbolicLink(dest.toPath())) Files.delete(dest.toPath())
+        } catch (_: Exception) {
+            // The open below reports the failure honestly if the link survives.
+        }
         // Audit A29 (v2.1.1): the old "dest exists with the same length → already
         // copied" shortcut treated a same-length, different-content destination as
         // done. It was unreachable while every copy target is a freshly staged

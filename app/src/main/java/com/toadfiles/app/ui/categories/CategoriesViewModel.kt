@@ -88,6 +88,14 @@ data class CategoriesUiState(
     val pendingZipDeleteSources: Boolean = false,
     /** One archive per source instead of a single batch archive; offered for count > 1. */
     val pendingZipSeparate: Boolean = false,
+    /** Zip target that exists and is waiting for an overwrite confirm (Browse parity).
+     *  Without this, compressing to an existing name silently renamed to "name (1).zip"
+     *  even with the overwrite-confirm setting on. */
+    val pendingZipOverwrite: File? = null,
+    /** The planned output targets captured for [pendingZipOverwrite]; confirm re-runs
+     *  the compress with them. Passwords are never captured here — they are resolved
+     *  from the (still-alive) dialog state at confirm time. */
+    val pendingZipPlannedTargets: List<File>? = null,
     /** Encrypted archive whose extraction is waiting for a password (drives PasswordPromptDialog). */
     val pendingPasswordFor: File? = null,
     /** Retry context for [pendingPasswordFor]: same target dir / replace semantics as the original call. */
@@ -432,6 +440,7 @@ class CategoriesViewModel(
             pendingZipEncrypted = false, pendingZipPassword = "", pendingZipPasswordConfirm = "",
             pendingZipVolumeBytes = null, pendingZipVolumeCustom = false, pendingZipVolumeCustomText = "",
             pendingZipDeleteSources = false, pendingZipSeparate = false,
+            pendingZipOverwrite = null, pendingZipPlannedTargets = null,
         )
     }
 
@@ -520,6 +529,61 @@ class CategoriesViewModel(
         val volumeBytes = resolveVolumeBytes()
         val deleteSources = st.pendingZipDeleteSources
         val separate = st.pendingZipSeparate && files.size > 1
+        viewModelScope.launch {
+            val dir = archiveFolderOr(fallbackDir)
+            val planned = if (separate) {
+                // One archive per source, named after the source; same settings for each.
+                files.map { src -> File(dir, "${src.nameWithoutExtension}.${format.extension}") }
+            } else {
+                // Extension follows the chosen format (ZIP → .zip, 7z → .7z).
+                val base = if (clean.lowercase().endsWith("." + format.extension)) clean
+                else "$clean.${format.extension}"
+                listOf(File(dir, base))
+            }
+            // Overwrite confirm (Browse parity): with the setting on, an existing
+            // target ASKS before being replaced. With it off, a collision renames
+            // to "name (1).zip" as before.
+            val hit = planned.firstOrNull { it.exists() }
+            if (hit != null && container.settingsRepo.settings.first().overwriteConfirm) {
+                _state.update { it.copy(pendingZipOverwrite = hit, pendingZipPlannedTargets = planned) }
+                return@launch
+            }
+            val targets = planned.map { if (it.exists()) File(dir, PathSafety.uniqueName(dir, it.name)) else it }
+            startZipRun(files, targets, format, level, password, volumeBytes, deleteSources)
+        }
+    }
+
+    /** Overwrite confirmed: run the captured plan. The dialog state stayed alive, so
+     *  password/level/format are still readable — but [startZipRun] received them
+     *  already-resolved at capture time, so the plan is re-run with fresh values. */
+    fun confirmZipOverwrite() {
+        val st = _state.value
+        val files = st.pendingZipFiles ?: return dismissZipOverwrite()
+        val targets = st.pendingZipPlannedTargets ?: return dismissZipOverwrite()
+        val format = st.pendingZipFormat
+        val level = st.pendingZipLevel
+        val encrypted = st.pendingZipEncrypted && format == ArchiveFormat.SEVEN_Z
+        val password: CharArray? = if (encrypted) st.pendingZipPassword.toCharArray() else null
+        val volumeBytes = resolveVolumeBytes()
+        val deleteSources = st.pendingZipDeleteSources
+        _state.update { it.copy(pendingZipOverwrite = null, pendingZipPlannedTargets = null) }
+        startZipRun(files, targets, format, level, password, volumeBytes, deleteSources)
+    }
+
+    fun dismissZipOverwrite() = _state.update {
+        it.copy(pendingZipOverwrite = null, pendingZipPlannedTargets = null)
+    }
+
+    /** Clears the dialog state and hands the resolved plan to the compress engine. */
+    private fun startZipRun(
+        files: List<File>,
+        targets: List<File>,
+        format: ArchiveFormat,
+        level: CompressLevel,
+        password: CharArray?,
+        volumeBytes: Long?,
+        deleteSources: Boolean,
+    ) {
         _state.update {
             it.copy(
                 pendingZipFiles = null, pendingZipName = "",
@@ -530,24 +594,7 @@ class CategoriesViewModel(
                 pendingZipDeleteSources = false, pendingZipSeparate = false,
             )
         }
-        viewModelScope.launch {
-            val dir = archiveFolderOr(fallbackDir)
-            if (separate) {
-                // One archive per source, named after the source; same settings for each.
-                val targets = files.map { src ->
-                    File(dir, PathSafety.uniqueName(dir, "${src.nameWithoutExtension}.${format.extension}"))
-                }
-                zipAll(files, targets, format, level, password, volumeBytes, deleteSources)
-            } else {
-                // Extension follows the chosen format (ZIP → .zip, 7z → .7z).
-                val base = if (clean.lowercase().endsWith("." + format.extension)) clean
-                else "$clean.${format.extension}"
-                zipAll(
-                    files, listOf(File(dir, PathSafety.uniqueName(dir, base))),
-                    format, level, password, volumeBytes, deleteSources,
-                )
-            }
-        }
+        zipAll(files, targets, format, level, password, volumeBytes, deleteSources)
     }
 
     /** Default archive destination (v1.7.3): the user's archive folder when set, else

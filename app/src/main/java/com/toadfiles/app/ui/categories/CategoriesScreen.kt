@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -173,6 +174,11 @@ fun CategoriesScreen(
         }
     }
 
+    // Media data can change while the user is in another tab — refresh on re-entry,
+    // the same rule HomeScreen applies (the ViewModel is retained across tab switches,
+    // so the lists would otherwise stay whatever MediaStore said at first open).
+    LaunchedEffect(Unit) { vm.refresh() }
+
     // Undo for deletes, exactly like Browse: trashed items go straight back. The
     // offer is consumed the moment it is shown (D2) so navigating away mid-window
     // can never resurrect an ancient undo later; keyed on the offer sequence so
@@ -301,6 +307,7 @@ fun CategoriesScreen(
                                         bulkMenuOpen = false
                                         vm.requestRename(renameTarget)
                                     },
+                                    leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) },
                                 )
                             }
                         }
@@ -479,6 +486,20 @@ fun CategoriesScreen(
             onSeparateChange = { vm.setZipSeparate(it) },
             onConfirm = { vm.confirmZip(state.pendingZipName) },
             onDismiss = { vm.dismissZipDialog() },
+        )
+    }
+
+    // Compress overwrite confirm (Browse parity): with the setting on, an existing
+    // archive name asks before being replaced instead of silently renaming.
+    state.pendingZipOverwrite?.let { target ->
+        ConfirmDialog(
+            title = "Overwrite \"${target.name}\"?",
+            message = "An archive with this name already exists in " +
+                "${target.parent ?: "the destination"}. Compressing again will replace it.",
+            confirmLabel = "Overwrite",
+            destructive = true,
+            onConfirm = { vm.confirmZipOverwrite() },
+            onDismiss = { vm.dismissZipOverwrite() },
         )
     }
 

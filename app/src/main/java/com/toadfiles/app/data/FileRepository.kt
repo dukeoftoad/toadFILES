@@ -58,6 +58,29 @@ open class FileRepository(private val context: Context) {
     }
 
     /**
+     * Just the mounted volume directories — no StorageStats. [list] only needs the
+     * root set for the trash-name filter, and it runs on EVERY directory listing:
+     * routing it through [roots()] paid a StatFs per volume on every navigation for
+     * numbers the listing never shows.
+     */
+    fun rootDirs(): List<File> {
+        val out = mutableListOf<File>()
+        try {
+            val sm = context.getSystemService(StorageManager::class.java)
+            if (sm != null) {
+                for (v in sm.storageVolumes) {
+                    if (v.state != Environment.MEDIA_MOUNTED) continue
+                    volumeDir(v)?.let(out::add)
+                }
+            }
+        } catch (_: Exception) {
+            // Mirror roots(): StorageManager unavailable → primary-only.
+        }
+        if (out.isEmpty()) out += primaryRoot()
+        return out
+    }
+
+    /**
      * Real directory of a volume. The public getter only exists from API 30; older
      * devices go through the hidden StorageVolume.getPath() reflectively. That is
      * best-effort by design: if the reflection fails on a pre-R device (OEM
@@ -105,8 +128,9 @@ open class FileRepository(private val context: Context) {
         val children = if (dir.isDirectory && dir.canRead()) dir.listFiles() else return emptyList()
         // The trash folder is managed by the Trash screen; keep it out of Browse — but
         // only the real one at a volume root (D11): a user's own folder with the same
-        // name deeper in the tree is ordinary data and must stay listed.
-        val volumeRoots = roots().mapTo(mutableSetOf()) { it.dir }
+        // name deeper in the tree is ordinary data and must stay listed. rootDirs()
+        // (no StatFs per volume) instead of roots(): this runs on every listing.
+        val volumeRoots = rootDirs().toSet()
         return children.orEmpty()
             .filter { !(it.name == Trash.DIR_NAME && dir in volumeRoots) }
             .filter { showHidden || !it.name.startsWith(".") }

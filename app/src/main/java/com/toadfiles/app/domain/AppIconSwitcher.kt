@@ -6,15 +6,15 @@ import android.content.pm.PackageManager
 import android.util.Log
 
 /**
- * Applies a launcher-icon choice by flipping the enabled state of the 36
- * `<activity-alias>` entries in AndroidManifest (design x color). Exactly one alias is
- * left enabled at a time, and the home screen then shows that alias's icon.
+ * Applies a launcher-icon choice by flipping the enabled state of the 42
+ * `<activity-alias>` entries in AndroidManifest (7 designs x 6 colors). Exactly one
+ * alias is left enabled at a time, and the home screen then shows that alias's icon.
  *
  * Implementations must never throw: [apply] runs on the app-startup path and on every
  * Appearance-screen change, and a failure should just leave the previous icon in place.
  */
 interface AppIconSwitcher {
-    /** Enable the alias for (design, color) and disable the other 35. Must not throw. */
+    /** Enable the alias for (design, color) and disable the other 41. Must not throw. */
     fun apply(design: AppIconDesign, color: AppIconColor)
 }
 
@@ -63,6 +63,14 @@ class PackageManagerAppIconSwitcher(
             // really exists — otherwise the app ends up with zero launcher entries.
             check(componentInstalled(target, pm)) { "target alias is not installed: $target" }
             for ((component, state) in plan(design, color)) {
+                // Skip writes whose outcome is already in place: after the first apply
+                // every alias carries an explicit state, so the startup re-apply becomes
+                // a true no-op instead of rewriting all 42 entries on every process
+                // start — which made several launchers re-resolve the launcher entry
+                // (icon flicker, delayed drawer refresh) for no reason. A never-written
+                // alias reports DEFAULT and is written once; its manifest meaning is
+                // deliberately not assumed here.
+                if (pm.getComponentEnabledSetting(component) == state) continue
                 pm.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
             }
         }.onFailure { Log.w(TAG, "could not switch launcher alias to $design/$color", it) }
@@ -70,7 +78,7 @@ class PackageManagerAppIconSwitcher(
 
     /**
      * The exact sequence of component changes [apply] performs once the ghost-alias
-     * guard has passed: the target alias FIRST (enabled), then the other 35
+     * guard has passed: the target alias FIRST (enabled), then the other 41
      * (disabled) — at no point is the app left without a launcher entry. Pure and
      * unit-testable; [apply] adds the guard plus the PackageManager calls.
      */

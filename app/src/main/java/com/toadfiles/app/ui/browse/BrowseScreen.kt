@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -162,8 +163,10 @@ fun BrowseScreen(
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     val searchFocus = remember { FocusRequester() }
     // v1.7.3 abortConfirm: set when the user cancels the progress overlay while the
-    // confirmation setting is on; cleared by the dialog's buttons.
-    var pendingAbortConfirm by remember { mutableStateOf(false) }
+    // confirmation setting is on; cleared by the dialog's buttons. rememberSaveable:
+    // the VM-driven dialog survives rotation, so its transient state must too —
+    // a plain remember silently closed it on every configuration change.
+    var pendingAbortConfirm by rememberSaveable { mutableStateOf(false) }
 
     // v2.1.1 (owner report): the Browse tab must reopen in the folder the user left
     // it in. A tab switch pops this entry with saveState=true — rememberSaveable UI
@@ -201,7 +204,7 @@ fun BrowseScreen(
         }
     }
 
-    var pendingInstallApk by remember { mutableStateOf<File?>(null) }
+    var pendingInstallApk by rememberSaveable { mutableStateOf<File?>(null) }
     var pendingActionSheet by remember { mutableStateOf<FileItem?>(null) }
     /** An archive (.zip/.7z) the user tapped: offered the extract-or-open dialog
      *  instead of an open-with intent (v1.7.1 fix: archives never fall through to
@@ -213,7 +216,7 @@ fun BrowseScreen(
      *  "Extract to…" (anywhere the user navigates to). */
     var pendingArchiveTap by remember { mutableStateOf<ArchiveTap?>(null) }
     /** Archive being routed through Browse so the user can choose its destination folder. */
-    var pendingExtractTo by remember { mutableStateOf<File?>(null) }
+    var pendingExtractTo by rememberSaveable { mutableStateOf<File?>(null) }
 
     // ---- Incoming "Open with toadFILES" handoff (v1.11) ----
     // MainActivity resolved the handed-over uri to a real file and routed it here.
@@ -497,6 +500,7 @@ fun BrowseScreen(
                                         vm.requestToast("Select exactly one item to rename")
                                     }
                                 },
+                                leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) },
                             )
                         }
                     },
@@ -722,7 +726,7 @@ fun BrowseScreen(
 
                     else -> if (state.settings.browseLayout == BrowseLayout.GRID) {
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(112.dp),
+                            columns = if (state.settings.gridColumns > 0) GridCells.Fixed(state.settings.gridColumns) else GridCells.Adaptive(112.dp),
                             modifier = Modifier.fillMaxSize(),
                             state = gridState,
                             contentPadding = PaddingValues(horizontal = 12.dp),

@@ -7,6 +7,7 @@ import com.toadfiles.app.data.MediaQuerySource
 import com.toadfiles.app.domain.Trash
 import com.toadfiles.app.domain.TrashEntry
 import com.toadfiles.app.domain.Format
+import com.toadfiles.app.domain.FileOps
 import com.toadfiles.app.domain.OpProgress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -18,6 +19,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
+
+/** One volume's share of the trash for the "how much can be freed" card (v2.9). */
+data class TrashVolumeUsage(val volumeName: String, val count: Int, val bytes: Long)
 
 data class TrashUiState(
     val entries: List<TrashEntry> = emptyList(),
@@ -33,7 +38,22 @@ data class TrashUiState(
      *  blind — no bar, no count, no cancel). Same shape Browse's op overlay consumes. */
     val progress: Pair<String, OpProgress>? = null,
     val toast: String? = null,
-)
+    // ---- v2.9: how much can be freed ----
+    /** Per-entry size in bytes keyed by payload path. Computed on IO after every
+     *  refresh — the sidecar's recorded stat when known, a (symlink-safe) tree walk
+     *  for directory payloads and legacy sidecars — and published progressively so
+     *  the summary card fills in during a big walk. */
+    val sizes: Map<String, Long> = emptyMap(),
+    /** Sum of [sizes] so far; authoritative once [sizedCount] == entries.size. */
+    val totalBytes: Long = 0L,
+    /** How many entries have been sized; less than entries.size means the walk is running. */
+    val sizedCount: Int = 0,
+    /** Per-volume breakdown (volume label, item count, bytes) for the summary card. */
+    val perVolume: List<TrashVolumeUsage> = emptyList(),
+) {
+    /** True while the size walk is still filling in [sizes]. */
+    val computingSizes: Boolean get() = sizedCount < entries.size
+}
 
 /** Browse's trash: restore, delete forever, empty — all on real files, all on Dispatchers.IO. */
 class TrashViewModel(
@@ -65,23 +85,82 @@ class TrashViewModel(
         batchJob?.cancel()
     }
 
-    /** Monotonically increasing request id; only the newest refresh may apply its result. */
-    private var refreshSeq = 0L
+    /** Monotonically increasing request id; only the newest refresh may apply its
+     *  result. AtomicLong on purpose (Recent/Categories' documented rule): op
+     *  completions bump it from IO coroutines — a plain Long loses increments when
+     *  two refreshes interleave, and the stale job's result then overwrites the
+     *  newer list. */
+    private val refreshSeq = AtomicLong(0)
     private var refreshJob: Job? = null
+
+    /** Generation guard for the size walk (StorageAnalyzerViewModel's pattern): a
+     *  superseded walk must never publish into its replacement's state. */
+    private val sizeSeq = AtomicLong(0)
+    private var sizeJob: Job? = null
 
     init {
         refresh(purgeFirst = true)
     }
 
     fun refresh(purgeFirst: Boolean = false) {
-        val token = ++refreshSeq
+        val token = refreshSeq.incrementAndGet()
         _state.update { it.copy(loading = true) }
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch(ioDispatcher) {
             if (purgeFirst) Trash.purge(volumeRoots)
             val entries = Trash.entries(volumeRoots)
-            if (token != refreshSeq) return@launch // superseded by a newer refresh
+            if (token != refreshSeq.get()) return@launch // superseded by a newer refresh
             _state.update { it.copy(entries = entries, loading = false) }
+            computeSizes(entries)
+        }
+    }
+
+    /**
+     * v2.9 "how much can be freed": sizes every entry (cheap stat when the sidecar
+     * recorded it at trash time, a symlink-safe tree walk otherwise), aggregates the
+     * total and the per-volume breakdown, and publishes every 10 items so the card
+     * fills in during a long walk instead of popping in at the end. Generation-guarded:
+     * a refresh that supersedes this walk orphans it before its next publish.
+     */
+    private fun computeSizes(entries: List<TrashEntry>) {
+        val token = sizeSeq.incrementAndGet()
+        sizeJob?.cancel()
+        if (entries.isEmpty()) {
+            _state.update {
+                it.copy(sizes = emptyMap(), totalBytes = 0L, sizedCount = 0, perVolume = emptyList())
+            }
+            return
+        }
+        sizeJob = viewModelScope.launch(ioDispatcher) {
+            val roots = runCatching { container.fileRepo.roots() }.getOrDefault(emptyList())
+            val rootDirs = roots.map { it.dir }
+            val acc = HashMap<String, Long>(entries.size)
+            val perVolume = LinkedHashMap<String, LongArray>() // label -> [count, bytes]
+            var total = 0L
+            var i = 0
+            for (e in entries) {
+                if (sizeSeq.get() != token) return@launch // superseded
+                val bytes = if (e.sizeBytes >= 0) e.sizeBytes else FileOps.sizeOf(e.file)
+                acc[e.file.absolutePath] = bytes
+                total += bytes
+                val root = Trash.volumeRootOf(e.file, rootDirs)
+                val label = roots.firstOrNull { it.dir == root }?.label
+                    ?: root.name.ifEmpty { "Storage" }
+                val bucket = perVolume.getOrPut(label) { LongArray(2) }
+                bucket[0] += 1
+                bucket[1] += bytes
+                i++
+                if (i % 10 == 0 || i == entries.size) {
+                    _state.update {
+                        it.copy(
+                            sizes = acc.toMap(),
+                            totalBytes = total,
+                            sizedCount = i,
+                            perVolume = perVolume.map { (name, c) -> TrashVolumeUsage(name, c[0].toInt(), c[1]) },
+                        )
+                    }
+                }
+            }
         }
     }
 

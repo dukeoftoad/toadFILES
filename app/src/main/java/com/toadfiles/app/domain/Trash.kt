@@ -109,6 +109,8 @@ object Trash {
         val failed = mutableListOf<File>()
         for (src in files) {
             var target: File? = null
+            var pending: File? = null
+            var enteredTrash = false
             try {
                 // exists() follows symlinks, so a dangling link looks "gone" — but its
                 // path still names a restorable link (renameTo moves the link itself),
@@ -133,8 +135,9 @@ object Trash {
                 //    The origin is URL-encoded: a '\n' in a filename must not corrupt
                 //    the line-based schema (readMeta decodes, with a raw-path fallback
                 //    for legacy sidecars — see [decodeOrigin]).
-                val pending = File(metaDir, target.name + META_SUFFIX + PENDING_SUFFIX)
-                pending.writeText(
+                val pendingFile = File(metaDir, target.name + META_SUFFIX + PENDING_SUFFIX)
+                pending = pendingFile
+                pendingFile.writeText(
                     "origin=${URLEncoder.encode(src.absolutePath, "UTF-8")}\ntrashedAt=${clock()}\n" +
                         // Audit A20: record the payload size while the cheap stat is
                         // available, so refresh-time usage never walks the tree.
@@ -145,23 +148,36 @@ object Trash {
                 onAfterPendingWrite?.invoke()
                 // 2. Move the payload into the trash (same volume, just a rename).
                 if (!src.renameTo(target)) {
-                    pending.delete()
+                    pendingFile.delete()
                     failed += src
                     continue
                 }
+                enteredTrash = true
                 // 3. Commit the metadata atomically; roll the payload back on failure.
-                if (!pending.renameTo(sidecar)) {
-                    pending.delete()
+                if (!pendingFile.renameTo(sidecar)) {
+                    pendingFile.delete()
                     if (target.renameTo(src)) rolledBack += src else failed += src
                     continue
                 }
                 moved += target
             } catch (_: Exception) {
                 // Anything thrown (e.g. the pending write) must leave the payload where
-                // it was: move it back out of the trash if it already got there.
+                // it was: move it back out of the trash if it already got there. The
+                // half-written pending record is deleted here instead of lingering until
+                // the next listing pass.
+                pending?.delete()
                 val t = target
-                if (t != null && t.exists() && !src.exists()) t.renameTo(src)
-                if (src.exists()) rolledBack += src else failed += src
+                if (enteredTrash && t != null && t.exists() && !src.exists()) t.renameTo(src)
+                if (enteredTrash) {
+                    // TrashResult's contract: rolledBack means the payload DID enter the
+                    // trash and was moved back to its origin. A failure before the payload
+                    // ever moved (pending-write failure, rename refusal) is a plain
+                    // failure — reporting it as a rollback would mislead callers that
+                    // distinguish the two buckets.
+                    if (src.exists()) rolledBack += src else failed += src
+                } else {
+                    failed += src
+                }
             }
         }
         return TrashResult(moved, rolledBack, failed)

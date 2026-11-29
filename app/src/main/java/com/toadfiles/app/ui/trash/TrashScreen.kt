@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -24,7 +26,9 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -35,6 +39,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -163,6 +168,16 @@ fun TrashScreen(
                     .fillMaxSize()
             ) {
                 item {
+                    TrashSummaryCard(
+                        count = state.entries.size,
+                        totalBytes = state.totalBytes,
+                        computingSizes = state.computingSizes,
+                        perVolume = state.perVolume,
+                        onEmpty = { vm.requestEmpty() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
                     Text(
                         "Deleted items are kept for ${Trash.RETENTION_DAYS} days, then removed automatically. " +
                             "You can also undo a deletion right after it happens in Browse.",
@@ -170,12 +185,14 @@ fun TrashScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
                     )
                 }
                 items(state.entries, key = { it.file.absolutePath }) { e ->
                     TrashRow(
                         e = e,
+                        sizeText = state.sizes[e.file.absolutePath]?.let(Format::size)
+                            ?: if (e.file.isFile) Format.size(e.file.length()) else null,
                         selected = e.file.absolutePath in state.selection,
                         selectionMode = state.selection.isNotEmpty(),
                         canRestore = e.originPath.isNotEmpty(),
@@ -193,7 +210,8 @@ fun TrashScreen(
     if (state.confirmingEmpty) {
         ConfirmDialog(
             title = "Empty trash?",
-            message = "Permanently delete all ${state.entries.size} ${Format.itemWord(state.entries.size)}? This cannot be undone.",
+            message = "Permanently delete all ${state.entries.size} ${Format.itemWord(state.entries.size)}" +
+                freedClause(state.totalBytes, state.computingSizes) + "? This cannot be undone.",
             confirmLabel = "Delete forever",
             destructive = true,
             onConfirm = { vm.emptyNow() },
@@ -217,9 +235,11 @@ fun TrashScreen(
 
     // Batch delete forever: same respect, applied to the whole selection (v1.7.5).
     if (state.confirmingBatchDelete) {
+        val selectedBytes = state.selection.sumOf { state.sizes[it] ?: 0L }
         ConfirmDialog(
             title = "Delete ${state.selection.size} ${Format.itemWord(state.selection.size)} forever?",
-            message = "Permanently delete the ${state.selection.size} selected ${Format.itemWord(state.selection.size)}? This cannot be undone.",
+            message = "Permanently delete the ${state.selection.size} selected ${Format.itemWord(state.selection.size)}" +
+                freedClause(selectedBytes, false) + "? This cannot be undone.",
             confirmLabel = "Delete forever",
             destructive = true,
             onConfirm = { vm.confirmBatchDeleteForever() },
@@ -245,6 +265,8 @@ fun TrashScreen(
 @Composable
 private fun TrashRow(
     e: TrashEntry,
+    /** Size from the ViewModel's walk (v2.9); null while unknown (directories mid-walk). */
+    sizeText: String?,
     selected: Boolean,
     selectionMode: Boolean,
     /** False when the entry lost its metadata: restore can never succeed (there is
@@ -292,11 +314,14 @@ private fun TrashRow(
             )
             Text(
                 listOfNotNull(
-                    if (e.file.isFile) Format.size(e.file.length()) else null,
+                    sizeText,
                     "deleted ${Format.date(e.trashedAt)}",
+                    purgeNote(e.trashedAt),
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         if (!selectionMode) {
@@ -309,6 +334,89 @@ private fun TrashRow(
                 Icons.Outlined.CheckCircle,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+/** " freeing 1.2 GB" for the destructive-delete dialogs; "" while sizes are unknown. */
+private fun freedClause(bytes: Long, computing: Boolean): String = when {
+    computing -> ""
+    bytes > 0L -> " — this frees ${Format.size(bytes)}"
+    else -> ""
+}
+
+/** "auto-deletes in N days" per row; null when the trash time is unknown (never purged). */
+private fun purgeNote(trashedAt: Long): String? {
+    if (trashedAt <= 0L) return null
+    val daysLeft = Trash.RETENTION_DAYS -
+        ((System.currentTimeMillis() - trashedAt) / (24L * 60 * 60 * 1000)).toInt()
+    return if (daysLeft > 0) "gone in $daysLeft" else "auto-delete due"
+}
+
+/**
+ * v2.9 "how much can be freed" summary card: what the trash holds, how much disk
+ * emptying it would return, and the per-volume breakdown. While the size walk is
+ * still running the total shows a measuring state instead of a wrong number.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TrashSummaryCard(
+    count: Int,
+    totalBytes: Long,
+    computingSizes: Boolean,
+    perVolume: List<TrashVolumeUsage>,
+    onEmpty: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Outlined.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (computingSizes) "Measuring…" else Format.size(totalBytes),
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                    Text(
+                        "held by ${count} ${Format.itemWord(count)} in trash",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = onEmpty) { Text("Empty") }
+            }
+            if (perVolume.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    perVolume.forEach { v ->
+                        androidx.compose.material3.SuggestionChip(
+                            onClick = {},
+                            enabled = false,
+                            label = { Text("${v.volumeName}: ${Format.size(v.bytes)} · ${v.count}") },
+                        )
+                    }
+                }
+            }
+            Text(
+                "Emptying the trash frees ${if (computingSizes) "…" else Format.size(totalBytes)} of disk space.",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
             )
         }
     }

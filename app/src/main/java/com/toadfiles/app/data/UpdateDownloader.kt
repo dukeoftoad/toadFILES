@@ -90,6 +90,9 @@ class SystemUpdateDownloader : UpdateDownloader {
         val dm = manager(context)
             ?: throw IOException("The system download service is unavailable on this device.")
         if (request.url.isBlank()) throw IOException("The release has no downloadable APK URL.")
+        // HTTPS only: the URL comes from the release JSON; a tampered payload must not
+        // be able to point the download at a plain-HTTP host.
+        if (!request.url.startsWith("https://")) throw IOException("The release's download URL is not HTTPS.")
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?: throw IOException("External storage is not available for the update download.")
         val name = request.fileName.takeLastWhile { it != '/' && it != '\\' }.ifBlank { DEFAULT_FILE_NAME }

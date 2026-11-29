@@ -72,6 +72,34 @@ object Intents {
         return FileProvider.getUriForFile(context, PROVIDER_AUTHORITY, file)
     }
 
+    /**
+     * Opens a file from THIS app's own cache via the FileProvider's cache-path.
+     * [openFile]'s [UriGuard] allowlist covers shared storage only and refuses cache
+     * paths by design — which used to strand the "Open with" handoff: a stream-copied
+     * archive lives in cache/incoming, its display name may have no archive extension
+     * ("download?id=1"), and the extract-or-open fallback then failed with a false
+     * "No app can open this file". The cache copy is exactly what the provider's
+     * cache-path entry is for. Guarded: only paths canonicalizing inside the app's
+     * own cacheDir are served, so this never hands out arbitrary files.
+     */
+    fun openCachedFile(context: Context, file: File): Boolean {
+        if (!file.exists()) return false
+        val inCache = try {
+            file.canonicalPath.startsWith("${context.cacheDir.canonicalPath}/")
+        } catch (_: Exception) {
+            false
+        }
+        if (!inCache) return false
+        val uri = FileProvider.getUriForFile(context, PROVIDER_AUTHORITY, file)
+        val intent = viewIntent(uri, mimeOf(file))
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     // ---------- open ----------
 
     /**

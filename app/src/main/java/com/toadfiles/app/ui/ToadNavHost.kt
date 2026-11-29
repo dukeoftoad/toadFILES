@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -604,14 +605,21 @@ private fun DrawerCategorySection(
             .padding(NavigationDrawerItemDefaults.ItemPadding),
     )
     if (mostUsedExpanded) {
-        val topCategories = categoryUses.entries
-            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-            .take(DRAWER_MOST_USED_LIMIT)
-            .mapNotNull { (name, _) -> runCatching { FileCategory.valueOf(name) }.getOrNull() }
-        val topFolders = folderUses.entries
-            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
-            .take(DRAWER_MOST_USED_LIMIT)
-            .mapNotNull { (path, _) -> File(path).takeIf { it.isDirectory } }
+        // remember: without it the sort and the File.isDirectory stats re-ran on EVERY
+        // recomposition of the expanded drawer — an unmounted SD-card path can make a
+        // stat slow on FUSE. Computed once per uses-change instead.
+        val topCategories = remember(categoryUses) {
+            categoryUses.entries
+                .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+                .take(DRAWER_MOST_USED_LIMIT)
+                .mapNotNull { (name, _) -> runCatching { FileCategory.valueOf(name) }.getOrNull() }
+        }
+        val topFolders = remember(folderUses) {
+            folderUses.entries
+                .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+                .take(DRAWER_MOST_USED_LIMIT)
+                .mapNotNull { (path, _) -> File(path).takeIf { it.isDirectory } }
+        }
 
         if (topCategories.isEmpty() && topFolders.isEmpty()) {
             Text(

@@ -142,7 +142,14 @@ object ZipSupport {
                 }
                 bytesTotal = declared
                     .takeIf { list -> list.all { it.size >= 0 } }
-                    ?.sumOf { it.size } ?: -1L
+                    ?.fold(0L) { acc, e ->
+                        // Saturate instead of wrapping: a hostile central directory with
+                        // near-Long.MAX declared sizes must not turn bytesTotal negative
+                        // (a -1 would mean "unknown", a wrapped negative would corrupt
+                        // the progress bar's math).
+                        val next = acc + e.size
+                        if (next < 0) Long.MAX_VALUE else next
+                    } ?: -1L
                 for (entry in declared) {
                     val name = entry.name ?: ""
                     try {
@@ -200,14 +207,22 @@ object ZipSupport {
                                         // denominator. The total-bytes cap above stays
                                         // the authority — a hostile central directory
                                         // could lie about the ratio, but not about
-                                        // bytes actually emitted.
-                                        if (limits.maxRatio > 0 && entry.compressedSize > 0 &&
-                                            entry.compressedSize <= Long.MAX_VALUE / limits.maxRatio &&
-                                            written > (entry.compressedSize + RATIO_OVERHEAD) * limits.maxRatio
-                                        ) {
-                                            throw ArchiveAbort(
-                                                "Aborted: suspicious expansion ratio in $name (possible zip bomb)"
-                                            )
+                                        // bytes actually emitted. The padding is added
+                                        // BEFORE the overflow check so a near-Long.MAX
+                                        // declared compressedSize can neither wrap the
+                                        // product negative (spurious abort) nor skip
+                                        // the guard silently — and a wrapped pad falls
+                                        // back to the total-bytes cap as the authority.
+                                        if (limits.maxRatio > 0 && entry.compressedSize > 0) {
+                                            val denominator = entry.compressedSize + RATIO_OVERHEAD
+                                            if (denominator > 0 &&
+                                                denominator <= Long.MAX_VALUE / limits.maxRatio &&
+                                                written > denominator * limits.maxRatio
+                                            ) {
+                                                throw ArchiveAbort(
+                                                    "Aborted: suspicious expansion ratio in $name (possible zip bomb)"
+                                                )
+                                            }
                                         }
                                         fos.write(buf, 0, n)
                                     }
@@ -362,6 +377,9 @@ object ZipSupport {
                 }
             }
             completed = !cancelled && fail == 0
+            // Final tick (the FileOps ops all emit one): guarantees the determinate
+            // overlay lands on exactly 100% even where the walk under-ticked.
+            onProgress(OpProgress(totalFiles, totalFiles, ""))
         } catch (e: Exception) {
             if (!cancelled) {
                 fail++
@@ -672,7 +690,15 @@ object ZipSupport {
         } catch (_: Exception) {
             file.absolutePath
         }
-        if (!visited.add(canonical)) return // link cycle / already added: never recurse twice
+        if (!visited.add(canonical)) {
+            // Link cycle / already added: never recurse twice. If this duplicate is
+            // file-shaped and followable (a file-symlink pointing at an already-added
+            // file, or two hardlinked sources), the pre-walk counted it as one entry —
+            // tick progress so the overlay still reaches 100%. Folder-link and
+            // dangling-link duplicates were never counted, so they return unticked.
+            if (!file.isDirectory && unfollowableLinkReason(file) == null) onFileDone()
+            return
+        }
         val reason = unfollowableLinkReason(file)
         if (reason != null) {
             skipped += "$entryName: not added: $reason (links are not followed)"

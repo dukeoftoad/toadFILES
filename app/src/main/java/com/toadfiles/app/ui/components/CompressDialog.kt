@@ -11,8 +11,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -229,7 +229,7 @@ fun CompressDialog(
 fun PasswordEyeToggle(visible: Boolean, onToggle: () -> Unit) {
     IconButton(onClick = onToggle) {
         Icon(
-            if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+            if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
             contentDescription = if (visible) "Hide password" else "Show password",
         )
     }

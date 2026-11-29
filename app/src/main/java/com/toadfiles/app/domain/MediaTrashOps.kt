@@ -63,7 +63,11 @@ object MediaTrashOps {
             if (f.exists() || Files.isSymbolicLink(f.toPath())) trashable += e to f
             else stale += e
         }
-        val result = trash(trashable.map { it.second }, roots)
+        // Distinct paths only: two rows can share one DATA value (duplicate MediaStore
+        // rows). Handing the same file to the trash twice would move it once and report
+        // a bogus "source not found" failure for the second — the file's outcome (one
+        // trash payload) applies to every entry pointing at that path.
+        val result = trash(trashable.map { it.second }.distinct(), roots)
         // TrashResult reports rolledBack/failed by ORIGINAL path and moved by trash
         // target path, so the not-moved set partitions the trashable sources exactly
         // (every input ends up in exactly one bucket). A rollback means the payload

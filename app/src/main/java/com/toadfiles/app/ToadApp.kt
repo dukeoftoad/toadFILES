@@ -42,8 +42,10 @@ class ToadApp : Application() {
             Trash.purge(roots)
         }
         // Re-apply the saved launcher icon: enable the saved (design, color) alias and
-        // disable the other 35, so a fresh install or restored backup shows the right
-        // icon even before the user opens Appearance.
+        // disable the other 41, so a fresh install or restored backup shows the right
+        // icon even before the user opens Appearance. Aliases already in the wanted
+        // state are skipped (see AppIconSwitcher.apply), so after the first apply this
+        // writes nothing at all.
         container.appScope.launch(Dispatchers.IO) {
             val s = container.settingsRepo.settings.first()
             container.iconSwitcher.apply(s.appIconDesign, s.appIconColor)

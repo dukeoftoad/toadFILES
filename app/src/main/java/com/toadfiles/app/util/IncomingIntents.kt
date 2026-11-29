@@ -129,9 +129,16 @@ object IncomingIntents {
         val cutoff = System.currentTimeMillis() - 60L * 60L * 1000L
         incoming.listFiles()?.forEach { if (it.isFile && it.lastModified() < cutoff) it.delete() }
         val target = File(incoming, if (File(incoming, safe).exists()) "open-${System.nanoTime()}-$safe" else safe)
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(target).use { out -> input.copyTo(out) }
-        } ?: return null
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(target).use { out -> input.copyTo(out) }
+            } ?: return null
+        } catch (t: Throwable) {
+            // A provider dying mid-copy leaves a >0-byte partial archive behind; delete
+            // the husk — the 0-byte guard below can't catch this one.
+            target.delete()
+            throw t
+        }
         if (target.length() == 0L) {
             // A zip is never empty (EOCD alone is 22 bytes); 0 bytes = the provider
             // handed us a dead stream — delete the husk and report failure.

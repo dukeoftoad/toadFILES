@@ -6,7 +6,102 @@ versions are tagged `vX.Y.Z` and produce a signed release APK via CI.
 
 ## [Unreleased]
 
+### Added
+- **Trash "how much can be freed" (v2.9)**: the Trash screen opens on a summary card
+  naming what the trash holds, how much disk emptying it would return, and a
+  per-volume breakdown (label, bytes, count) as suggestion chips. Sizes are computed
+  on IO after every refresh — the sidecar's trash-time stat when recorded, a
+  symlink-safe walk for directory payloads — and published progressively; rows carry
+  a "gone in N days" retention countdown, and the empty / delete-forever dialogs
+  state the bytes being freed.
+- **New customizations (Settings → General)**: haptic-feedback toggle (long-press
+  selection ticks via `LocalHapticsEnabled`), date display style (follow system /
+  ISO 8601 / readable), and fixed browse-grid column count (2–5, adaptive default).
+
 ### Fixed
+- A compress/extract pre-flight `IOException` (self-target rejection before the
+  pipeline's own try, a volume file vanishing between the set listing and the
+  channel open) escaped every caller as an uncaught exception in a bare
+  `viewModelScope.launch` — a crash. The dispatch now returns an honest failed
+  `OpResult`.
+- Zip/7z creation progress could stick short of 100% whenever a file-symlink
+  duplicated an already-added path (or two sources were hardlinks): the pre-walk
+  counted the entry, the walk skipped it unticked. Duplicates now tick, and both
+  creation pipelines emit the FileOps-convention final tick.
+- `Checksums.sha256` documented per-chunk cancellation but never checked: dismissing
+  the properties sheet kept hashing a multi-GB file to the end. It now polls the
+  caller's job per chunk (and the sheet rethrows real cancellation).
+- `FileOps.move` refused dangling symlinks ("source not found") while delete/trash
+  both honor them — a dangling link now moves like any other payload; `copy` reports
+  it as "broken symbolic link" instead.
+- `FileOps.copy` wrote THROUGH a pre-existing dangling symlink at the destination
+  (the output stream followed it, creating a file at the link's target path, outside
+  the target directory). The link is unlinked first, matching rename semantics; the
+  cancellation cleanup only deletes destinations this copy created.
+- `FileOps.rename` used raw `rename(2)` and could silently replace a destination that
+  appeared after its probe; it now goes through `Files.move` without
+  REPLACE_EXISTING and reports a collision instead.
+- `Trash.trash` mislabeled a pending-metadata write failure as `rolledBack` (the
+  payload never entered the trash) and leaked the half-written pending record until
+  the next listing; buckets follow the `TrashResult` contract now and the pending
+  file is deleted on the spot.
+- `MediaTrashOps.deleteToTrash` handed duplicate-DATA rows to the trash twice, so a
+  file that moved fine still reported "could not be moved" for both rows; paths are
+  deduplicated and the per-path outcome applies to every entry pointing at it.
+- `VolumeSupport.split` destroyed pre-existing same-named volume files, including on
+  the failure path; they are backed up and restored when a split fails.
+- Zip extraction guards: the ratio guard's overhead padding could overflow Long math
+  on a hostile central directory (spurious "zip bomb" abort), and a declared
+  `bytesTotal` sum could wrap negative; both use saturating math now.
+- `compressBatch` no longer lets a throwing delete-after-compress callback crash the
+  batch (kept sources are reported as a failure line instead).
+- `VideoThumbs.peek` could never hit the cache: `stampFor` returned the FULL cache
+  key and `peek` prefixed the path a second time (`path#path#mtime:size`), so every
+  re-entered video cell showed the placeholder frame and always re-statted. The
+  fast path works now.
+- DataStore `IOException`s from the settings flow crashed every collector
+  (MainActivity's eager stateIn, Home/Browse chains) on a transient prefs read
+  failure; the flow now degrades to defaults and re-emits.
+- `MainActivity` shared the settings flow into the never-cancelled appScope with
+  `Eagerly` — a new collector leaked on EVERY activity recreation. It collects
+  lifecycle-aware now.
+- `StorageViewModel`'s cancel-then-reanalyze race: a cancelled scan still mid-walk
+  could inject the old volume's folders into the fresh scan and its `finally` hid
+  the new progress card; it now uses the analyzer's scan-generation guard.
+- `TrashViewModel.refreshSeq` was a plain Long bumped from IO coroutines (the exact
+  hazard Recent/Categories documented) — it is an `AtomicLong` now.
+- Recent and Categories never refreshed on tab re-entry (stale until pull-to-refresh);
+  both run the Home-convention `LaunchedEffect(Unit) { vm.refresh() }`.
+- Categories' compress dialog ignored the overwrite-confirm setting and silently
+  renamed to "name (1).zip"; it now shows Browse's overwrite confirm.
+- `deleteStale` (MediaStore row hygiene) could drop rows for files on unmounted
+  volumes and had a stat-then-delete window that could destroy a freshly recreated
+  file; rows skip unavailable volumes and the file is re-statted immediately before
+  the destructive call. `.apkm`/`.xapk` rows now agree between Recent's APK chip and
+  the Categories APKs selection.
+- `UpdateDownloader.enqueue` rejected non-HTTPS download URLs; incoming stream
+  copies that die mid-transfer no longer leave a partial archive husk in cache;
+  a mislabeled "Open with" archive living in the app cache no longer ends in a
+  false "No app can open this file" (the provider's cache-path serves it).
+- Launcher icon switching: the startup re-apply rewrote all 42 activity-alias
+  states on every process start, making some launchers re-resolve the icon (flicker,
+  delayed drawer refresh). Already-in-state aliases are skipped, so after the first
+  apply the re-apply writes nothing; stale "36/35" counts corrected.
+- UI: rename/new-folder and password dialogs survive rotation
+  (`rememberSaveable`); the grid ⋮ badge is a 48dp target (was 22dp); Settings
+  switch rows toggle from the whole row; dropdown rows use an expand affordance
+  instead of a navigation chevron; accent/icon swatches meet the 48dp minimum;
+  settings' favorite "Remove" is a real 48dp destructive button; result dialogs
+  end with "… and N more"; conflict rows drop the never-selected radio lie; the
+  paste icon used by "copy path" is `ContentCopy`; zip/7z open-action icons match
+  the action sheet; long-press selection gives a haptic tick; Home dead-end taps
+  toast like Browse; the drawer's "Most used" section stops re-sorting and
+  re-statting on every recomposition; Trash rows read sizes from the ViewModel
+  instead of statting in composition; Browse `openDir` moved its stat + roots
+  lookup off the main thread; `FileRepository.list` no longer pays a StatFs per
+  volume on every listing (new `rootDirs()`).
+
+## [2.8.0] — 2026-11-21
 - The on-device suite's `FileOpsInstrumentedTest` could never run: its four
   `runBlocking` test bodies returned the cleanup's `Boolean` instead of `void`,
   which JUnit4 rejects at class-validation time — invisible for a year because

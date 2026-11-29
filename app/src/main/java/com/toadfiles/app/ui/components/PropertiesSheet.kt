@@ -168,9 +168,15 @@ fun PropertiesSheet(
                 var sha256 by remember(file.path) { mutableStateOf<String?>(null) }
                 var failed by remember(file.path) { mutableStateOf(false) }
                 LaunchedEffect(file.path) {
-                    runCatching { withContext(Dispatchers.IO) { Checksums.sha256(file) } }
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            // Poll the effect's job per chunk: dismissing the sheet stops
+                            // the read promptly instead of hashing a multi-GB file on.
+                            Checksums.sha256(file) { coroutineContext.ensureActive() }
+                        }
+                    }
                         .onSuccess { sha256 = it }
-                        .onFailure { failed = true }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; failed = true }
                 }
                 if (failed) {
                     DetailRow("Checksum (SHA-256)", "Could not read the file", valueColor = MaterialTheme.colorScheme.error)

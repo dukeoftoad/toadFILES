@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -113,10 +114,10 @@ fun HomeScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var editorOpen by remember { mutableStateOf(false) }
+    var editorOpen by rememberSaveable { mutableStateOf(false) }
     var removeTarget by remember { mutableStateOf<QuickAccessEntry?>(null) }
     /** APK favorite awaiting the shared install-confirm dialog. */
-    var pendingInstallFile by remember { mutableStateOf<File?>(null) }
+    var pendingInstallFile by rememberSaveable { mutableStateOf<File?>(null) }
     /** APK recent-row awaiting the shared install-confirm dialog. */
     var pendingInstallEntry by remember { mutableStateOf<MediaRepository.MediaEntry?>(null) }
 
@@ -275,6 +276,9 @@ fun HomeScreen(
                         pinned = false,
                         mostUsed = false,
                         onClick = onOpenTrash,
+                        // The trash tile is permanent and cannot be removed; a
+                        // long-press duplicating the tap pretended to be a hidden
+                        // feature, so it now simply opens Trash like a tap.
                         onLongClick = onOpenTrash,
                     )
                 )
@@ -382,7 +386,9 @@ fun HomeScreen(
                             fav.file.name.lowercase().endsWith(".apk") -> pendingInstallFile = fav.file
                             ArchiveOps.canExtract(fav.file.name) -> onOpenArchive(fav.file)
                             else -> if (!Intents.openFile(context, fav.file)) {
-                                // Nothing can open it: no fake success, just a silent row tap.
+                                // Same honest feedback as Browse's dead-end taps: a
+                                // silent row read as a broken/dead row.
+                                Toast.makeText(context, "No app can open this file", Toast.LENGTH_SHORT).show()
                             }
                         }
                     },
@@ -458,7 +464,8 @@ fun HomeScreen(
                                     is MediaTapRoute.OpenArchive -> onOpenArchive(route.archive)
                                     is MediaTapRoute.OpenExternal ->
                                         if (!Intents.openContent(context, route.uri, route.mime)) {
-                                            // Nothing installed can open this type; no fake feedback.
+                                            // Same honest feedback as Browse's dead-end taps.
+                                            Toast.makeText(context, "No app can open this file", Toast.LENGTH_SHORT).show()
                                         }
                                 }
                             },

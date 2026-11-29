@@ -7,6 +7,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 
 /** Archive container formats toadFILES can CREATE (v1.7.3); extraction is wider (zip/7z). */
 enum class ArchiveFormat(val extension: String, val label: String) {
@@ -124,6 +125,13 @@ object ArchiveOps {
                 "7z" -> SevenZipImpl.extract(archive, targetDir, replace, limits, password, onProgress)
                 else -> OpResult(0, 0, 1, false, listOf("${archive.name}: unsupported archive type"))
             }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: IOException) {
+            // An IO failure before any pipeline opened (a volume file vanished between
+            // the set listing and the channel open) must surface as an honest failed
+            // result, not as an uncaught exception crashing the ViewModel's bare launch.
+            return OpResult(0, 0, 1, false, listOf("${archive.name}: ${e.message ?: "could not be read"}"))
         } finally {
             // Audit A15: the caller's password bytes never outlive the operation. The
             // array is created fresh per attempt by every caller (retry flow included),
@@ -144,7 +152,8 @@ object ArchiveOps {
         VolumeSupport.firstMissingVolume(archive)?.let { missing ->
             return OpResult(
                 0, 0, 1, false,
-                listOf("Volume set incomplete: missing .${"%03d".format(missing)}"),
+                // Name the set: several volume sets can live in one folder.
+                listOf("${archive.name}: volume set incomplete — missing .${"%03d".format(missing)}"),
             )
         }
         return when (extension(VolumeSupport.baseName(archive.name))) {
@@ -216,11 +225,21 @@ object ArchiveOps {
         volumeBytes: Long? = null,
         onProgress: (OpProgress) -> Unit = {},
     ): OpResult {
-        val created = when (format) {
-            ArchiveFormat.ZIP -> ZipSupport.zip(sources, outFile, level, onProgress)
-            ArchiveFormat.SEVEN_Z -> SevenZipImpl.create7z(
-                sources, outFile, level, password = password, onProgress = onProgress,
-            )
+        // ZipSupport.zip's self-target rejection (and the 7z pipeline's) runs BEFORE the
+        // pipelines' own try blocks, and the volume-channel opens can throw too — wrap the
+        // dispatch so any pre-pipeline failure is an honest failed result instead of an
+        // uncaught exception crashing the caller's bare viewModelScope.launch.
+        val created = try {
+            when (format) {
+                ArchiveFormat.ZIP -> ZipSupport.zip(sources, outFile, level, onProgress)
+                ArchiveFormat.SEVEN_Z -> SevenZipImpl.create7z(
+                    sources, outFile, level, password = password, onProgress = onProgress,
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            return OpResult(0, 0, 1, false, listOf("${outFile.name}: ${e.message ?: "compression failed"}"))
         }
         if (volumeBytes == null || volumeBytes <= 0 || !created.fullySucceeded) return created
         return try {
@@ -301,7 +320,14 @@ object ArchiveOps {
                 if (r.cancelled) cancelled = true
                 failures += r.failures
                 base += archiveTotal
-                if (deleteSources && r.fullySucceeded) trashSources(srcs)
+                if (deleteSources && r.fullySucceeded) {
+                    // The callback (production: move-to-trash) failing must not upgrade
+                    // the archive op's honest result into a crash; the batch still
+                    // reports what succeeded, and the caller's own trash handling
+                    // surfaces the kept sources.
+                    runCatching { trashSources(srcs) }
+                        .onFailure { failures += "sources kept in place: ${it.message ?: "delete failed"}" }
+                }
             }
             return OpResult(
                 succeeded = succeeded,

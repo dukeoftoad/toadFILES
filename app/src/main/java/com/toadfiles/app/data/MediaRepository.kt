@@ -213,7 +213,12 @@ class MediaRepository(private val context: Context) : MediaQuerySource {
                 (name != null && archiveExts.any { name.lowercase().endsWith(".$it") })
         FileCategory.APKS ->
             mime == "application/vnd.android.package-archive" ||
-                (name != null && name.lowercase().endsWith(".apk"))
+                // .apkm/.xapk split bundles: FilterMode.APKS already routes them into
+                // the APKs chip on Recent — the category selection must agree, or a
+                // row shows up in Recent's APK chip yet vanishes from Categories.
+                (name != null && name.lowercase().let { n ->
+                    n.endsWith(".apk") || n.endsWith(".apkm") || n.endsWith(".xapk")
+                })
     }
 
     override fun recent(limit: Int): List<MediaEntry> {
@@ -271,6 +276,8 @@ class MediaRepository(private val context: Context) : MediaQuerySource {
             }
             reconcileStaleRows(stale)
         } catch (_: Exception) {
+            // Honest empty result, same convention as list(): a broken provider or an
+            // unmounted volume yields "no recent files", never a crash.
         }
         return out
     }
@@ -298,6 +305,10 @@ class MediaRepository(private val context: Context) : MediaQuerySource {
         for (e in entries) {
             val path = e.data ?: continue
             if (File(path).exists()) continue
+            // An unmounted volume makes every path on it read as "gone": dropping the
+            // rows would leave the files invisible to Recent/Categories after remount
+            // until a rescan. Skip anything not on an available volume.
+            if (!isVolumeAvailable(path)) continue
             // Re-check the row's CURRENT path before touching it (see KDoc): deleting a
             // row makes the provider drop the file it currently points at.
             val current = runCatching {
@@ -305,6 +316,11 @@ class MediaRepository(private val context: Context) : MediaQuerySource {
                     ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
             }.getOrNull()
             if (current == null || File(current).exists()) continue // inconclusive or live: keep the row
+            // One more stat immediately before the destructive call: a file recreated
+            // in the exists→delete window must not be destroyed with its stale row.
+            // MediaStore offers no atomic check-and-delete, so this narrows the race
+            // to microseconds instead of eliminating it.
+            if (File(current).exists()) continue
             try {
                 if (resolver.delete(e.uri, null, null) > 0) dropped++
             } catch (_: Exception) {
@@ -313,6 +329,16 @@ class MediaRepository(private val context: Context) : MediaQuerySource {
             }
         }
         return dropped
+    }
+
+    /** True when [path]'s storage volume is currently available: a path under /storage
+     *  whose volume directory is gone means the card is unmounted — its files are not
+     *  really gone, so row cleanup must leave them alone. Paths outside /storage
+     *  (app-private) have no volume concept and always count as available. */
+    private fun isVolumeAvailable(path: String): Boolean {
+        if (!path.startsWith("/storage/")) return true
+        val second = path.indexOf('/', "/storage/".length)
+        return if (second == -1) true else File(path.substring(0, second)).isDirectory
     }
 
     /**
@@ -385,7 +411,9 @@ class MediaRepository(private val context: Context) : MediaQuerySource {
                 "($mime IN (${archiveMimes.joinToString { "?" }}) OR $extClause)" to archiveMimes.toTypedArray()
             }
             FileCategory.APKS ->
-                "($mime=? OR lower($name) LIKE '%.apk')" to
+                // Same extension set as [matchesSelection] — including the .apkm/.xapk
+                // split bundles FilterMode.APKS has always counted as APKs.
+                "($mime=? OR lower($name) LIKE '%.apk' OR lower($name) LIKE '%.apkm' OR lower($name) LIKE '%.xapk')" to
                     arrayOf("application/vnd.android.package-archive")
         }
     }

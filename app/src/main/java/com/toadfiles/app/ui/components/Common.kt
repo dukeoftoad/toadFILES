@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Description
@@ -50,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,7 +70,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.testTag
+
+/** v2.9 haptics setting holder: MainActivity keeps [enabled] in step with the
+ *  DataStore preference (same process-wide pattern as Format.dateFormat).
+ *  Defaults to on, so tests and previews behave like the default config. */
 import com.toadfiles.app.domain.ConflictStrategy
 import com.toadfiles.app.domain.FileCategory
 import com.toadfiles.app.domain.FileItem
@@ -93,6 +102,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import coil3.compose.AsyncImage
+import androidx.compose.ui.platform.LocalHapticFeedback
+
+/** v2.9 haptics setting holder: MainActivity keeps [enabled] in step with the
+ *  DataStore preference (same process-wide pattern as Format.dateFormat).
+ *  Defaults to on, so tests and previews behave like the default config. */
+object HapticsSettings { @Volatile var enabled: Boolean = true }
 
 /**
  * Pulses [onPulse] twice — the "Show in folder" pinpoint flash (owner report: a bare
@@ -133,11 +148,22 @@ fun FileRow(
         else -> Color.Transparent
     }
     val bg by animateColorAsState(bgTarget, tween(150), label = "fileRowBg")
+    // Long-press starts multi-select; the tick confirms it was felt (only when the
+    // user's haptics setting is on).
+    val haptics = LocalHapticFeedback.current
     Surface(color = bg, shape = RoundedCornerShape(12.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = {
+                        if (HapticsSettings.enabled) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        onLongClick()
+                    },
+                )
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -194,7 +220,14 @@ fun FileRow(
                 )
             }
             if (isFavorite) {
-                Text("★", color = MaterialTheme.colorScheme.tertiary)
+                // Star glyph as a real icon: the old raw "★" Text had no theme tint
+                // control and rendered in the body font, off from every other icon.
+                Icon(
+                    Icons.Filled.Star,
+                    contentDescription = "Favorite",
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(16.dp),
+                )
             }
             // Row overflow: the single-item action sheet lives here because
             // long-press is reserved for starting multi-select.
@@ -423,23 +456,34 @@ fun FileGridCell(
                     }
                 } else if (onMore != null) {
                     // Overflow affordance for the per-item action sheet. The scrim disc
-                    // keeps it visible over any thumbnail.
+                    // stays 22dp but the touch target is the Material-minimum 48dp —
+                    // the badge is the primary per-item action on grids and was half
+                    // the smallest tappable size before.
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(2.dp)
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f))
-                            .clickable(onClickLabel = "More actions") { onMore() },
+                            .size(48.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClickLabel = "More actions",
+                            ) { onMore() },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            Icons.Outlined.MoreVert,
-                            contentDescription = "More actions",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Outlined.MoreVert,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -456,7 +500,12 @@ fun FileGridCell(
                 maxLines = 1,
             )
             if (isFavorite) {
-                Text("★", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelSmall)
+                Icon(
+                    Icons.Filled.Star,
+                    contentDescription = "Favorite",
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(14.dp),
+                )
             }
         }
     }
@@ -549,7 +598,10 @@ fun NameInputDialog(
     /** Optional destination path shown under the field (v1.7.3: archive folder default). */
     destination: String? = null,
 ) {
-    var value by remember { mutableStateOf(initialValue) }
+    // rememberSaveable: the dialog survives rotation (it is VM-state-driven), but a
+    // plain remember reset the draft to initialValue on every configuration change —
+    // everything the user typed vanished mid-rename.
+    var value by rememberSaveable { mutableStateOf(initialValue) }
     AlertDialog(
         modifier = Modifier.testTag("dialog_name_input"),
         onDismissRequest = onDismiss,
@@ -612,7 +664,15 @@ fun ConflictDialog(
                             .clickable { onDecide(s) },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = false, onClick = null)
+                        // Highlight-on-hover/press affordance instead of a permanently
+                        // unselected radio: tapping a row decides immediately, so a
+                        // radio that never shows a selected state was a lie.
+                        Icon(
+                            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             when (s) {
@@ -769,8 +829,12 @@ fun ResultDialog(
                 if (failures.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     Text("Details:", style = MaterialTheme.typography.titleMedium)
+                    // Same "… and N more" tail ConflictDialog uses: a 30-file failed
+                    // copy used to show 10 errors with no hint there were more.
+                    val shown = failures.take(10)
+                    val tail = if (failures.size > shown.size) "\n… and ${failures.size - shown.size} more" else ""
                     Text(
-                        failures.take(10).joinToString("\n") { "• $it" },
+                        shown.joinToString("\n") { "• $it" } + tail,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.error,
                     )

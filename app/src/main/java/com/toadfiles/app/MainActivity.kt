@@ -47,13 +47,12 @@ import com.toadfiles.app.util.Intents
 import com.toadfiles.app.update.StartupUpdateCheck
 import com.toadfiles.app.update.UpdateBanner
 import com.toadfiles.app.domain.ArchiveOps
+import com.toadfiles.app.domain.Format
 import com.toadfiles.app.domain.IS_LITE
 import com.toadfiles.app.domain.MotionStyle
 import com.toadfiles.app.ui.Routes
 import com.toadfiles.app.ui.ToadNavHost
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -76,14 +75,15 @@ class MainActivity : ComponentActivity() {
         refreshPermissionState()
         pendingViewUri = IncomingIntents.extractViewUri(intent)
         setContent {
-            val appScope = remember { (application as ToadApp).container.appScope }
+            // Lifecycle-aware collect of the cold settings flow: an earlier version
+            // shared it into the never-cancelled appScope with SharingStarted.Eagerly
+            // — a new subscription leaked on EVERY activity recreation (rotation,
+            // theme change) and lived for the rest of the process.
             val settings = remember {
-                container.settingsRepo.settings.stateIn(
-                    appScope,
-                    SharingStarted.Eagerly,
-                    initialValue = com.toadfiles.app.data.ToadSettings(),
-                )
-            }.collectAsStateWithLifecycle()
+                (application as ToadApp).container.settingsRepo.settings
+            }.collectAsStateWithLifecycle(
+                initialValue = com.toadfiles.app.data.ToadSettings(),
+            )
 
             // v1.7.1 OTA: one silent update check per app process, fired on open —
             // never periodic, never a download. Failures (airplane mode etc.) stay silent.
@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
             // permission, so the constant-folded branch below removes the check (and
             // R8 strips StartupUpdateCheck's callers) from the lite build entirely.
             val startupUpdate = remember { StartupUpdateCheck.instance }
+            val appScope = remember { (application as ToadApp).container.appScope }
             LaunchedEffect(Unit) { if (!IS_LITE) startupUpdate.checkOnce(appScope) }
             val updateBanner by startupUpdate.banner.collectAsStateWithLifecycle()
             val bannerDismissed by startupUpdate.bannerDismissed.collectAsStateWithLifecycle()
@@ -129,7 +130,16 @@ class MainActivity : ComponentActivity() {
                 if (!ArchiveOps.canExtract(resolved.file.name)) {
                     // We only advertise archive mimes, but a provider can mislabel —
                     // hand the file to whatever really handles it instead of failing.
-                    if (!Intents.openFile(applicationContext, resolved.file)) {
+                    // A stream copy lives in our own cache, which openFile's shared-
+                    // storage allowlist refuses by design; openCachedFile serves it
+                    // through the provider's cache-path instead (the old behavior
+                    // stranded the handoff behind a false "No app can open this file").
+                    val opened = if (resolved.fromStream) {
+                        Intents.openCachedFile(applicationContext, resolved.file)
+                    } else {
+                        Intents.openFile(applicationContext, resolved.file)
+                    }
+                    if (!opened) {
                         Toast.makeText(applicationContext, "No app can open this file", Toast.LENGTH_SHORT).show()
                     }
                     return@LaunchedEffect
@@ -151,6 +161,10 @@ class MainActivity : ComponentActivity() {
             // configuration change finishes the same animation instead of replaying it.
             var splashShowing by rememberSaveable { mutableStateOf(true) }
 
+            // v2.9 customizations: the chosen date style drives Format.dateTime and
+            // the haptics toggle feeds every long-press surface (HapticsSettings).
+            Format.dateFormat = settings.value.dateFormat
+            com.toadfiles.app.ui.components.HapticsSettings.enabled = settings.value.hapticsEnabled
             ToadTheme(
                 appTheme = settings.value.appTheme,
                 themeMode = settings.value.themeMode,
@@ -195,6 +209,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+
         }
     }
 

@@ -24,11 +24,14 @@ object VideoThumbs {
     private val cache = LruCache<String, Bitmap>(48)
 
     /**
-     * Current identity of the file at [path]: "<path>#<mtime>:<size>", or a stable
+     * Current identity of the file at [path]: "<mtime>:<size>", or a stable
      * "missing" stamp when the file does not exist. Cheap (one stat) and safe to
-     * call from composition code.
+     * call from composition code. This is the STAMP ONLY — [peek]/[load] build the
+     * full cache key by combining it with the path (an earlier version returned the
+     * full key here, so [peek] built "<path>#<path>#<mtime>:<size>" and the
+     * instant-cached-bitmap fast path could never hit).
      */
-    fun stampFor(path: String): String = VideoThumbKeys.cacheKey(path, VideoThumbKeys.identityStamp(File(path)))
+    fun stampFor(path: String): String = VideoThumbKeys.identityStamp(File(path))
 
     fun peek(path: String, stamp: String = stampFor(path)): Bitmap? =
         cache.get(VideoThumbKeys.cacheKey(path, stamp))
