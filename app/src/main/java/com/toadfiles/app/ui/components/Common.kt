@@ -467,7 +467,8 @@ fun FileGridCell(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClickLabel = "More actions",
-                            ) { onMore() },
+                            ) { onMore() }
+                            .semantics { contentDescription = "More actions" },
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(

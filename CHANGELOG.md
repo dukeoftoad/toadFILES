@@ -4,7 +4,7 @@ All notable changes to toadFILES are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions are tagged `vX.Y.Z` and produce a signed release APK via CI.
 
-## [Unreleased]
+## [2.9.0] — 2026-11-29
 
 ### Added
 - **Trash "how much can be freed" (v2.9)**: the Trash screen opens on a summary card
@@ -14,9 +14,16 @@ versions are tagged `vX.Y.Z` and produce a signed release APK via CI.
   symlink-safe walk for directory payloads — and published progressively; rows carry
   a "gone in N days" retention countdown, and the empty / delete-forever dialogs
   state the bytes being freed.
+- **Storage analyzer ring chart**: the results list opens with a category-share
+  ring — theme-colored arcs with the scanned total in the middle and a size-
+  descending legend — before the per-category bars.
 - **New customizations (Settings → General)**: haptic-feedback toggle (long-press
-  selection ticks via `LocalHapticsEnabled`), date display style (follow system /
+  selection ticks via `HapticsSettings`), date display style (follow system /
   ISO 8601 / readable), and fixed browse-grid column count (2–5, adaptive default).
+- **Ink borders everywhere (Appearance)**: the hand-drawn Toadmark stroke is no
+  longer Dark-Forest-only — a tri-state choice (follow theme / on / off) applies
+  it to any theme's Home and About brand surfaces. Performance mode still strips
+  the decoration.
 
 ### Fixed
 - A compress/extract pre-flight `IOException` (self-target rejection before the

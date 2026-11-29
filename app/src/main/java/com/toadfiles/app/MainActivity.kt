@@ -166,6 +166,7 @@ class MainActivity : ComponentActivity() {
             Format.dateFormat = settings.value.dateFormat
             com.toadfiles.app.ui.components.HapticsSettings.enabled = settings.value.hapticsEnabled
             ToadTheme(
+                inkBorders = settings.value.inkBorders,
                 appTheme = settings.value.appTheme,
                 themeMode = settings.value.themeMode,
                 accentColor = settings.value.accentColor,

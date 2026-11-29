@@ -313,6 +313,30 @@ fun AppearanceScreen(
                     )
                 }
             }
+            // ---- v2.9: Toadmark ink borders ----
+            // Tri-state: Follow theme (Dark Forest keeps its signature look) / On /
+            // Off. Performance mode still strips the decoration either way (Theme.kt).
+            Spacer(Modifier.height(32.dp))
+            Text("Ink borders", style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp))
+            Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    ChoiceRow(
+                        title = "Hand-drawn borders",
+                        subtitle = "The sketchbook stroke on the Home and About brand surfaces",
+                        choices = listOf(null, true, false),
+                        selected = settings.inkBorders,
+                        label = {
+                            when (it) {
+                                null -> "Follow theme"
+                                true -> "On"
+                                false -> "Off"
+                            }
+                        },
+                        onSelect = { vm.setInkBorders(it) },
+                    )
+                }
+            }
             // ---- App icon ----
             // Full edition only: lite ships exactly one launcher alias (the lite
             // manifest removes the other 42 at merge time and adds LauncherLite), so

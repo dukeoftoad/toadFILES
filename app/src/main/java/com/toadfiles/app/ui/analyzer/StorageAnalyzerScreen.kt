@@ -374,6 +374,31 @@ fun StorageAnalyzerScreen(
                         }
                     }
 
+                    // ---- v2.9: category-share ring, the scan's headline ----
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        ) {
+                            Column(Modifier.padding(20.dp)) {
+                                Text("Storage by type", style = MaterialTheme.typography.titleMedium)
+                                Spacer(Modifier.height(12.dp))
+                                if (result.categories.isEmpty()) {
+                                    Text(
+                                        "No categorised content.",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    CategoryRingChart(
+                                        categories = result.categories,
+                                        totalBytes = result.totalBytes,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // ---- Category breakdown: horizontal bars, MI Files style ----
                     item {
                         Card(

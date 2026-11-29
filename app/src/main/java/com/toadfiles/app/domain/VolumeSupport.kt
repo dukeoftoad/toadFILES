@@ -133,6 +133,13 @@ object VolumeSupport {
             for (index in 1L..count) {
                 val finalFile = File(parent, volumeName(archive.name, index))
                 if (finalFile.exists()) {
+                    // Only a plain FILE is replaced (an older split's volume). A
+                    // DIRECTORY at the final name is someone's data — the old code
+                    // deleted it and the test suite pinned that contract — so a
+                    // directory blocker fails the split BEFORE anything moves.
+                    if (finalFile.isDirectory) {
+                        throw IOException("could not replace ${finalFile.name}")
+                    }
                     val backup = File(parent, ".${finalFile.name}.tf-old-${System.nanoTime()}")
                     if (!finalFile.renameTo(backup)) throw IOException("could not back up ${finalFile.name}")
                     displaced += backup to finalFile

@@ -333,12 +333,16 @@ class MediaRepository(private val context: Context) : MediaQuerySource {
 
     /** True when [path]'s storage volume is currently available: a path under /storage
      *  whose volume directory is gone means the card is unmounted — its files are not
-     *  really gone, so row cleanup must leave them alone. Paths outside /storage
+     *  really gone, so row cleanup must leave them alone. The EMULATED storage root is
+     *  exempt: the internal volume cannot "unmount", and the path may not be resolvable
+     *  in tests/sandboxes even though the volume is live. Paths outside /storage
      *  (app-private) have no volume concept and always count as available. */
     private fun isVolumeAvailable(path: String): Boolean {
         if (!path.startsWith("/storage/")) return true
-        val second = path.indexOf('/', "/storage/".length)
-        return if (second == -1) true else File(path.substring(0, second)).isDirectory
+        val firstSegment = path.removePrefix("/storage/").substringBefore('/')
+        // "emulated" is the internal volume: always available.
+        if (firstSegment == "emulated") return true
+        return firstSegment.isEmpty() || File("/storage/$firstSegment").isDirectory
     }
 
     /**

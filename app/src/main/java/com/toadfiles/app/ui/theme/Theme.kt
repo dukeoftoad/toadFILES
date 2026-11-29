@@ -54,6 +54,10 @@ fun ToadTheme(
     appFont: AppFont = AppFont.DEFAULT,
     textScale: TextScale = TextScale.DEFAULT,
     performanceMode: Boolean = false,
+    /** v2.9: the ink-borders preference. Null = the theme's own choice (Dark Forest
+     *  draws them); true/false force them on/off on every theme. Performance mode
+     *  still strips the decoration either way. */
+    inkBorders: Boolean? = null,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themeMode) {
@@ -88,7 +92,11 @@ fun ToadTheme(
             if (performanceMode) MotionStyle.NONE else motionStyle,
         ),
         LocalPerformanceMode provides performanceMode,
-        LocalToadmarkInk provides (appTheme == AppTheme.DARK_FOREST && !performanceMode),
+        // v2.9: user override widens the Dark Forest signature to any theme; the
+        // override is tri-state (follow theme / always / never).
+        LocalToadmarkInk provides (
+            (inkBorders ?: (appTheme == AppTheme.DARK_FOREST)) && !performanceMode
+        ),
         LocalDensity provides scaledDensity,
     ) {
         MaterialTheme(

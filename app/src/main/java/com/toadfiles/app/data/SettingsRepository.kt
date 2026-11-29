@@ -101,6 +101,10 @@ data class ToadSettings(
     val dateFormat: DateFormat = DateFormat.LOCALE,
     /** v2.9: fixed browse-grid column count; 0 = adaptive (the v2.8 behavior). */
     val gridColumns: Int = 0,
+    /** v2.9: hand-drawn Toadmark ink borders on the brand surfaces. Three states:
+     *  null = follow the theme's own choice (Dark Forest's signature look),
+     *  true = draw on every theme, false = never (Performance mode still wins). */
+    val inkBorders: Boolean? = null,
     /** Default folder for archives (compression output AND extraction destination).
      *  Blank string = "same folder as the source" (v1.7.2 behavior). */
     val archiveFolder: String = "",
@@ -167,6 +171,7 @@ class SettingsRepository(
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val DATE_FORMAT = stringPreferencesKey("date_format")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
+        val INK_BORDERS = stringPreferencesKey("ink_borders")
         val ARCHIVE_FOLDER = stringPreferencesKey("archive_folder")
         val APP_ICON_DESIGN = stringPreferencesKey("app_icon_design")
         val APP_ICON_COLOR = stringPreferencesKey("app_icon_color")
@@ -224,6 +229,11 @@ class SettingsRepository(
             abortConfirm = p[Keys.ABORT_CONFIRM] ?: true,
             overwriteConfirm = p[Keys.OVERWRITE_CONFIRM] ?: true,
             performanceMode = p[Keys.PERFORMANCE_MODE] ?: false,
+            hapticsEnabled = p[Keys.HAPTICS_ENABLED] ?: true,
+            dateFormat = p[Keys.DATE_FORMAT]?.let { runCatching { DateFormat.valueOf(it) }.getOrNull() }
+                ?: DateFormat.LOCALE,
+            gridColumns = p[Keys.GRID_COLUMNS]?.coerceIn(0, 6) ?: 0,
+            inkBorders = p[Keys.INK_BORDERS]?.let { runCatching { it.toBooleanStrict() }.getOrNull() },
             archiveFolder = p[Keys.ARCHIVE_FOLDER] ?: "",
             appIconDesign = p[Keys.APP_ICON_DESIGN]?.let { runCatching { AppIconDesign.valueOf(it) }.getOrNull() }
                 ?: AppIconDesign.TOAD,
@@ -260,6 +270,11 @@ class SettingsRepository(
     suspend fun setHapticsEnabled(enabled: Boolean) = store.edit { it[Keys.HAPTICS_ENABLED] = enabled }
     suspend fun setDateFormat(format: DateFormat) = store.edit { it[Keys.DATE_FORMAT] = format.name }
     suspend fun setGridColumns(columns: Int) = store.edit { it[Keys.GRID_COLUMNS] = columns.coerceIn(0, 6) }
+    /** null clears the override (follow the theme); otherwise force on/off. */
+    suspend fun setInkBorders(enabled: Boolean?) = store.edit {
+        if (enabled == null) it.remove(Keys.INK_BORDERS)
+        else it[Keys.INK_BORDERS] = enabled.toString()
+    }
     suspend fun setArchiveFolder(path: String) = store.edit { it[Keys.ARCHIVE_FOLDER] = path.trim() }
     suspend fun setAppIconDesign(design: AppIconDesign) = store.edit { it[Keys.APP_ICON_DESIGN] = design.name }
     suspend fun setAppIconColor(color: AppIconColor) = store.edit { it[Keys.APP_ICON_COLOR] = color.name }

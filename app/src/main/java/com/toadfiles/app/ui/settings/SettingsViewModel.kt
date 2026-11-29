@@ -77,6 +77,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settingsRepo.setDateFormat(format) }
     fun setGridColumns(columns: Int) =
         viewModelScope.launch { container.settingsRepo.setGridColumns(columns) }
+    fun setInkBorders(enabled: Boolean?) =
+        viewModelScope.launch { container.settingsRepo.setInkBorders(enabled) }
     fun setArchiveFolder(path: String) =
         viewModelScope.launch { container.settingsRepo.setArchiveFolder(path) }
 

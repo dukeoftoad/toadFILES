@@ -153,7 +153,7 @@ object ArchiveOps {
             return OpResult(
                 0, 0, 1, false,
                 // Name the set: several volume sets can live in one folder.
-                listOf("${archive.name}: volume set incomplete — missing .${"%03d".format(missing)}"),
+                listOf("${archive.name}: Volume set incomplete: missing .${"%03d".format(missing)}"),
             )
         }
         return when (extension(VolumeSupport.baseName(archive.name))) {
